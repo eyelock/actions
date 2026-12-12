@@ -38,17 +38,49 @@ git -C "$work/seed" -c user.name=t -c user.email=t@t commit --quiet --allow-empt
 git -C "$work/seed" push --quiet origin HEAD:main
 secret="s3cret-token-value"
 out="$work/out.log"
-TAP_TOKEN="$secret" TAP_SERVER_URL="file://$work/srv" \
+env -u GITHUB_ACTIONS TAP_TOKEN="$secret" TAP_SERVER_URL="file://$work/srv" \
   bash "$action/commit.sh" "$work/ynr.rb" tap Formula "ynr: update formula" >"$out" 2>&1 || { cat "$out" >&2; fail "commit failed"; }
 ! grep -q "$secret" "$out" || fail "the token appeared in the output"
 ! grep -q "$(printf 'x-access-token:%s' "$secret" | base64)" "$out" || fail "the encoded token appeared in the output"
 git -C "$work/srv/tap.git" show main:Formula/ynr.rb | cmp -s - "$work/ynr.rb" || fail "tap does not hold the stripped formula"
 echo "ok: committed to the tap, token not logged"
 before="$(git -C "$work/srv/tap.git" rev-parse main)"
-TAP_TOKEN="$secret" TAP_SERVER_URL="file://$work/srv" bash "$action/commit.sh" "$work/ynr.rb" tap Formula "again" >/dev/null 2>&1
+env -u GITHUB_ACTIONS TAP_TOKEN="$secret" TAP_SERVER_URL="file://$work/srv" bash "$action/commit.sh" "$work/ynr.rb" tap Formula "again" >/dev/null 2>&1
 [[ "$before" == "$(git -C "$work/srv/tap.git" rev-parse main)" ]] || fail "an unchanged formula made a new commit"
 if TAP_TOKEN="" bash "$action/commit.sh" "$work/ynr.rb" tap Formula m >/dev/null 2>&1; then fail "an empty token was accepted"; fi
 echo "ok: unchanged formula makes no commit; empty token refused"
+
+# In a workflow run the derived header is registered with ::add-mask:: (exactly once),
+# and the raw token still never appears.
+b64="$(printf 'x-access-token:%s' "$secret" | base64)"
+GITHUB_ACTIONS=true TAP_TOKEN="$secret" TAP_SERVER_URL="file://$work/srv" \
+  bash "$action/commit.sh" "$work/ynr.rb" tap Formula "again" >"$out" 2>&1
+[[ "$(grep -c -F "$b64" "$out")" == "1" ]] || fail "the encoded token was not printed exactly once"
+grep -qxF "::add-mask::$b64" "$out" || fail "the encoded token was printed other than in add-mask"
+! grep -q "$secret" "$out" || fail "the token appeared in the output"
+echo "ok: derived header registered with add-mask once, token not logged"
+
+# A push that loses a race (another tool commits to the tap between clone and push) is retried.
+mkdir -p "$work/tmpl/hooks"
+cat > "$work/tmpl/hooks/pre-push" <<HOOK
+#!/usr/bin/env bash
+[[ -e "$work/raced" ]] && exit 0
+touch "$work/raced"
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+git clone --quiet "$work/srv/tap.git" "$work/other" 2>/dev/null
+echo other > "$work/other/other.rb"
+git -C "$work/other" add other.rb
+git -C "$work/other" -c user.name=o -c user.email=o@o commit --quiet -m other
+git -C "$work/other" push --quiet origin HEAD:main
+HOOK
+chmod +x "$work/tmpl/hooks/pre-push"
+cp "$here/fixtures/ynh.rb" "$work/ynh.rb"
+env -u GITHUB_ACTIONS GIT_TEMPLATE_DIR="$work/tmpl" TAP_TOKEN="$secret" TAP_SERVER_URL="file://$work/srv" \
+  bash "$action/commit.sh" "$work/ynh.rb" tap Formula "ynh: update formula" >"$out" 2>&1 || { cat "$out" >&2; fail "commit did not survive a concurrent push"; }
+[[ -e "$work/raced" ]] || fail "the race was not simulated"
+git -C "$work/srv/tap.git" show main:Formula/ynh.rb >/dev/null || fail "tap lost our commit after the race"
+git -C "$work/srv/tap.git" show main:other.rb >/dev/null || fail "tap lost the other tool's commit"
+echo "ok: a push that loses a race is rebased and retried"
 
 if [[ "${SKIP_BREW:-}" == "1" ]]; then echo "SKIP: brew style and audit (SKIP_BREW=1)"; exit 0; fi
 command -v brew >/dev/null || fail "brew not found (set SKIP_BREW=1 to skip the brew checks)"

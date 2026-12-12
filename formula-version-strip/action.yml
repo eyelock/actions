@@ -10,7 +10,7 @@ inputs:
     description: Path to the rendered formula, relative to the workspace.
     required: true
   tap-token:
-    description: Token with write access to the tap repository. Never logged.
+    description: Token with write access to the tap repository. Must come from a secret, which GitHub masks; the action never prints it and masks the header derived from it.
     required: true
   tap-repository:
     description: The tap, as owner/name.

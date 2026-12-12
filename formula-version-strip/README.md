@@ -14,7 +14,7 @@ commits it to the tap. Set `skip_upload: true` in `brews:` so GoReleaser does no
 | Input | Default | |
 |---|---|---|
 | `formula` | required | Rendered formula path. |
-| `tap-token` | required | Write access to the tap. Masked, passed to git through its environment, never in a URL or argument. |
+| `tap-token` | required | Write access to the tap. Pass a secret (`secrets.*`, or an app-token action's output): GitHub masks the raw token only when it is a registered secret, and this action does not register it. The action registers the base64 header it derives from it, with `::add-mask::`, and hands the token to git through its environment, never in a URL or argument. |
 | `tap-repository` | `eyelock/homebrew-tap` | |
 | `formula-dir` | `Formula` | Directory in the tap. |
 | `commit-message` | `<name>: update formula` | |
@@ -28,3 +28,6 @@ The tests (`tests/run.sh`) run the strip on GoReleaser-rendered formulae for ynh
 the result in a throwaway tap, and check the commit against a local bare repository. The fixtures
 carry the `bin/"name"` form in their `test` block that ynh, ynf and ynr now write themselves; the
 strip does not touch it.
+
+If another tool's release commits to the tap between this action's clone and its push, the push is
+rejected; the action then fetches, rebases its one commit and pushes again, up to three tries.
