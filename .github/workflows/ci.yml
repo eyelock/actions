@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: actionlint
-        uses: reviewdog/action-actionlint@419a49378266e892f40c773b4f2fc6de9aa87499 # v1.80.4
+        uses: reviewdog/action-actionlint@619a81ec64ff8c0211cd6146eb2b21e8f1d7f440 # v1.81.1
 
       - name: shellcheck
         uses: ludeeus/action-shellcheck@00cae500b08a931fb5698e11e79bfbd38e612a38 # 2.0.0
@@ -101,6 +101,30 @@ jobs:
           jq -e '[.runs[0].results[].locations[0].physicalLocation.artifactLocation.uri]
                  | (any(endswith("/agents/helper.md")) and (map(select(endswith("setup-tool/SKILL.md"))) | length == 4))' "$INCLUDED_SARIF"
 
+  formula-version-strip:
+    name: formula-version-strip
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Strips GoReleaser-rendered formulae, checks brew style and audit
+      # --strict on the result, and the commit to a local bare tap.
+      - name: Tests
+        env:
+          ONLINE: "1"
+        run: bash formula-version-strip/tests/run.sh
+
+      # The action itself, stripping only, on a copy of a fixture.
+      - name: Action strips the version line
+        uses: ./formula-version-strip
+        with:
+          formula: formula-version-strip/tests/fixtures/ynr.rb
+          tap-token: unused
+          commit: "false"
+
+      - name: Check the action's result
+        run: "! grep -q '^  version \"' formula-version-strip/tests/fixtures/ynr.rb"
+
   changesets:
     name: Changeset
     if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'changeset-release/')
@@ -128,7 +152,7 @@ jobs:
   # changeset check on pushes) is fine.
   all-clear:
     name: All Clear
-    needs: [lint, skillspector, changesets]
+    needs: [lint, skillspector, formula-version-strip, changesets]
     if: always()
     runs-on: ubuntu-latest
     steps:
