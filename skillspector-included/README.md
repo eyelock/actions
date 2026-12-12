@@ -1,0 +1,134 @@
+# skillspector-included
+
+A [ynh](https://github.com/eyelock/ynh) sensor set that gates what a harness brings in from other
+repositories. One blocking command sensor, `skillspector-included`, checks every git include of every
+harness manifest in the tree it measures:
+
+1. **Pinned.** A remote include's `ref` is a full 40-hex commit SHA, not a branch, a tag or a short SHA.
+2. **Recorded.** A ledger entry names the include's URL and the same SHA.
+3. **Scanned.** The skills it brings in, as assembled, are clean under
+   [SkillSpector](../skillspector/) at an exact pinned version.
+
+Rules 1 and 2 are cheap and run on every include every time. Rule 3 runs only on what a change adds or
+re-pins (below).
+
+## Use
+
+Include the sensor set by commit, like any other include, and record that pin in the ledger like any
+other:
+
+```json
+"includes": [
+  {
+    "git": "https://github.com/eyelock/actions",
+    "ref": "<full commit SHA>",
+    "path": "skillspector-included"
+  }
+]
+```
+
+`ynh check <harness> --only skillspector-included` then runs it. A consumer may soften `tolerance`; the
+command is the publisher's. It needs `bash`, `git` and `jq`, and `ynd` (it ships with ynh) and `docker`
+when a scan is due. A harness needs its includes in the ynh cache, which `ynd preview` fills.
+
+In CI, give it the pull request's base so it can tell what changed:
+
+```yaml
+- uses: actions/checkout@v7
+- run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
+  env:
+    BASE_SHA: ${{ github.event.pull_request.base.sha }}
+- run: ynh check . --only skillspector-included
+  env:
+    INCLUDED_SKILLS_BASE: ${{ github.event.pull_request.base.sha }}
+```
+
+With no base (a push, a local run) every include is scanned. A base that is not in the checkout is an
+error, never a silent full or empty scan.
+
+## What is scanned
+
+| Include | Rule 1 and 2 | Scanned from | Scanned when |
+|---|---|---|---|
+| Remote git (`https://...`) | yes | `ynd preview`, as assembled | the change adds it or re-pins it; or everything is rescanned |
+| In-repo (`.`, `../..`) | no ref to pin | the tree, at repository paths | the change touches its skills; or everything is rescanned |
+
+**Remote includes.** The script runs `ynd compose --format json` to see which include each skill, agent,
+rule and command comes from, and `ynd preview -v claude -o <dir>` to get each as the vendor receives it
+(files an include ships but the harness never assembles are not scanned). They are staged as
+`<org>/<repo>/<sha12>/<skill>/` (agents, rules and commands as `<org>/<repo>/<sha12>/_agents/<name>.md`,
+and so on) and scanned with `docker run --network none ghcr.io/eyelock/skillspector:<version> gate .`.
+A baseline rule binds to one commit because the commit is in the path:
+
+```yaml
+# .skillspector-included-baseline.yaml
+version: 2
+rules:
+  - id: "EA4"
+    path: "ollygarden/opentelemetry-agent-skills/70cd499c8684/otel-go/references/performance.md"
+    reason: "Advice to bound memory, not code that consumes it."
+```
+
+**In-repo includes.** Their skills are copied from the tree to their repository paths and scanned against
+`.skillspector-baseline.yaml`, whose paths are repository paths. The pull request is the pin.
+
+A skill an include brings but a local skill of the same name overrides is not delivered, so it is not
+scanned. Two included sources delivering one name cannot be told apart by `ynd compose`, and fail.
+
+## What rescans everything
+
+An include is not rescanned while nothing that could change the answer has changed. Everything is
+rescanned when the change touches:
+
+- the **scanner pin**, which travels with the sensor set's own pin in a harness's includes: taking a new
+  release of this sensor set is a re-pin of the include named `eyelock/actions` at `skillspector-included`;
+- either **baseline** (`.skillspector-baseline.yaml`, `.skillspector-included-baseline.yaml`);
+- the **policy file** (`included-skills-policy.json`).
+
+## The policy file
+
+`included-skills-policy.json` at the root of the measured tree. Every key is optional, and a repository
+with no file gets the defaults:
+
+| Key | Default | |
+|---|---|---|
+| `base` | none | A ref to diff against when `--base` and `$INCLUDED_SKILLS_BASE` are not given. |
+| `ledger` | `pinned-skills.md` | The ledger file name, looked for beside each manifest. |
+| `shared_ledgers` | `[]` | Further ledgers any manifest may use, such as one desk ledger for first-party includes. |
+| `baseline` | `.skillspector-baseline.yaml` | Accepted findings in in-repo skills. |
+| `included_baseline` | `.skillspector-included-baseline.yaml` | Accepted findings in included skills. |
+| `exclude` | `[]` | Manifest paths to skip, as shell globs. |
+
+A ledger entry is a paragraph of the ledger (text between blank lines) that holds both the include's URL
+and the full SHA. The URL must not run into a longer repository name.
+
+## Exit status
+
+`0` passes. `1` means a rule failed or the scanner reported active findings. `2` means the check could
+not be made: `ynd`, `docker` or `jq` is missing, a preview failed, or the scan did not complete. It is
+never a pass.
+
+## Upgrading the scanner
+
+The script pins an exact image, `ghcr.io/eyelock/skillspector:<version>`, and `version_command` in
+`.agents/harness/plugin.json` names the same one, so `ynh check` records the version that ran (the tests
+fail if the two disagree). Bump both together in a reviewed pull request. A consumer takes the bump by
+re-pinning this sensor set, which rescans everything.
+
+## Development
+
+```bash
+bash skillspector-included/tests/run.sh          # stub ynd and docker: no network
+LIVE=1 bash skillspector-included/tests/run.sh   # also the real ynd and the pinned image
+```
+
+The tests cover each rule and what is and is not rescanned. The live run assembles a third-party skill
+with `ynd preview`, scans it with the pinned image, and accepts its one finding by a baseline rule at the
+staged path.
+
+## Not covered
+
+- `delegates_to` entries: a remote delegate is not an include and is not checked.
+- A remote include whose `ynd compose` source cannot be matched to its URL (a host other than a
+  two-segment `org/repo`) is not attributed, so its artifacts are not scanned.
+- This sensor set is not released or tagged. A consumer pins it by commit.

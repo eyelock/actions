@@ -1,0 +1,20 @@
+{
+  "$schema": "https://eyelock.github.io/ynh/schema/plugin.schema.json",
+  "name": "skillspector-included",
+  "version": "1.0.0",
+  "description": "A ynh sensor set: scans the skills a harness brings in from other repositories, and checks that each git include is pinned and recorded in a ledger.",
+  "sensors": {
+    "skillspector-included": {
+      "category": "behaviour",
+      "tolerance": "blocking",
+      "version_command": "docker run --rm ghcr.io/eyelock/skillspector:1.1.0 --version",
+      "source": {
+        "command": "\"$YNH_HARNESS_DIR/included-skills.sh\""
+      },
+      "output": {
+        "format": "text",
+        "channel": "stdout+exit"
+      }
+    }
+  }
+}

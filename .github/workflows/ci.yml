@@ -101,6 +101,35 @@ jobs:
           jq -e '[.runs[0].results[].locations[0].physicalLocation.artifactLocation.uri]
                  | (any(endswith("/agents/helper.md")) and (map(select(endswith("setup-tool/SKILL.md"))) | length == 4))' "$INCLUDED_SARIF"
 
+  skillspector-included:
+    name: skillspector-included
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The same ynd a harness pins (ynw pins v0.18.2). Pinned by the tarball's
+      # checksum, which is what gates a merge here.
+      - name: Install ynd
+        env:
+          YNH_VERSION: "0.18.2"
+          YNH_SHA256: 94e7a4448d8d728abe4013b509b44593f540146623e94bea079c59e0225a9b68
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/ynh"
+          mkdir -p "$dir"
+          tarball="ynh_${YNH_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --output "$dir/$tarball" "https://github.com/eyelock/ynh/releases/download/v${YNH_VERSION}/$tarball"
+          echo "$YNH_SHA256  $dir/$tarball" | sha256sum -c -
+          tar -xzf "$dir/$tarball" -C "$dir"
+          echo "$dir" >> "$GITHUB_PATH"
+
+      # Stub ynd and docker cover every rule, and what is and is not rescanned. LIVE
+      # adds the real ynd and the pinned scanner image on a third-party skill.
+      - name: Tests
+        env:
+          LIVE: "1"
+        run: bash skillspector-included/tests/run.sh
+
   formula-version-strip:
     name: formula-version-strip
     runs-on: macos-latest
@@ -152,7 +181,7 @@ jobs:
   # changeset check on pushes) is fine.
   all-clear:
     name: All Clear
-    needs: [lint, skillspector, formula-version-strip, changesets]
+    needs: [lint, skillspector, skillspector-included, formula-version-strip, changesets]
     if: always()
     runs-on: ubuntu-latest
     steps:
