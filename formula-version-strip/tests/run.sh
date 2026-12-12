@@ -74,11 +74,11 @@ git -C "$work/other" -c user.name=o -c user.email=o@o commit --quiet -m other
 git -C "$work/other" push --quiet origin HEAD:main
 HOOK
 chmod +x "$work/tmpl/hooks/pre-push"
-cp "$here/fixtures/ynh.rb" "$work/ynh.rb"
+cp "$here/fixtures/ynh.rb" "$work/raced.rb"
 env -u GITHUB_ACTIONS GIT_TEMPLATE_DIR="$work/tmpl" TAP_TOKEN="$secret" TAP_SERVER_URL="file://$work/srv" \
-  bash "$action/commit.sh" "$work/ynh.rb" tap Formula "ynh: update formula" >"$out" 2>&1 || { cat "$out" >&2; fail "commit did not survive a concurrent push"; }
+  bash "$action/commit.sh" "$work/raced.rb" tap Formula "raced: update formula" >"$out" 2>&1 || { cat "$out" >&2; fail "commit did not survive a concurrent push"; }
 [[ -e "$work/raced" ]] || fail "the race was not simulated"
-git -C "$work/srv/tap.git" show main:Formula/ynh.rb >/dev/null || fail "tap lost our commit after the race"
+git -C "$work/srv/tap.git" show main:Formula/raced.rb >/dev/null || fail "tap lost our commit after the race"
 git -C "$work/srv/tap.git" show main:other.rb >/dev/null || fail "tap lost the other tool's commit"
 echo "ok: a push that loses a race is rebased and retried"
 
