@@ -107,7 +107,7 @@ complete. Any other first argument goes straight to `skillspector`.
 ```json
 "sensors": {
   "skillspector": {
-    "category": "security",
+    "category": "behaviour",
     "tolerance": "blocking",
     "version_command": "docker run --rm ghcr.io/eyelock/skillspector:1 --version",
     "source": {
