@@ -6,6 +6,7 @@ its own, so upgrading one never forces an upgrade of another.
 | Action | Use | Image |
 |---|---|---|
 | [skillspector](skillspector/) | `eyelock/actions/skillspector@skillspector-v1` | `ghcr.io/eyelock/skillspector:1` |
+| [formula-version-strip](formula-version-strip/) | `eyelock/actions/formula-version-strip@formula-version-strip-v1` | none |
 
 ## Versions
 
