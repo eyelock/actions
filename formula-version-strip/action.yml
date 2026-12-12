@@ -1,0 +1,52 @@
+name: Formula version strip
+author: eyelock
+description: Strip the redundant version line from a GoReleaser-rendered Homebrew formula and commit it to the tap.
+branding:
+  icon: package
+  color: green
+
+inputs:
+  formula:
+    description: Path to the rendered formula, relative to the workspace.
+    required: true
+  tap-token:
+    description: Token with write access to the tap repository. Must come from a secret, which GitHub masks; the action never prints it and masks the header derived from it.
+    required: true
+  tap-repository:
+    description: The tap, as owner/name.
+    required: false
+    default: eyelock/homebrew-tap
+  formula-dir:
+    description: Directory in the tap that holds formulae.
+    required: false
+    default: Formula
+  commit-message:
+    description: Commit message. Defaults to the formula name followed by "update formula".
+    required: false
+    default: ""
+  commit:
+    description: Commit the formula to the tap. Set to false to only strip it.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Strip the version line
+      shell: bash
+      env:
+        FORMULA: ${{ inputs.formula }}
+      run: bash "$GITHUB_ACTION_PATH/strip.sh" "$FORMULA"
+
+    - name: Commit to the tap
+      if: inputs.commit == 'true'
+      shell: bash
+      env:
+        FORMULA: ${{ inputs.formula }}
+        TAP_TOKEN: ${{ inputs.tap-token }}
+        TAP_REPOSITORY: ${{ inputs.tap-repository }}
+        FORMULA_DIR: ${{ inputs.formula-dir }}
+        MESSAGE: ${{ inputs.commit-message }}
+      run: |
+        name="$(basename "$FORMULA" .rb)"
+        bash "$GITHUB_ACTION_PATH/commit.sh" "$FORMULA" "$TAP_REPOSITORY" "$FORMULA_DIR" "${MESSAGE:-$name: update formula}"
