@@ -12,6 +12,10 @@
 #           change adds or re-pins are scanned, unless something that could change
 #           the outcome has changed, which scans them all.
 #
+# An added or re-pinned include to which ynd compose attributes nothing fails, so an
+# include that cannot be matched to its compose source is never skipped in silence. The
+# sensor set itself, which brings sensors and no artifacts, is the one built-in exception.
+#
 # In-repo includes (`.` and `../..`) have no ref to pin: their skills are scanned
 # from the tree, against the repository's own baseline, when the change touches them.
 #
@@ -45,7 +49,8 @@ Run in the tree to measure. Reads included-skills-policy.json from it (optional)
     "shared_ledgers": [".agents/harness/pinned-skills.md"],  further ledgers any manifest may use
     "baseline": ".skillspector-baseline.yaml",         accepted findings in in-repo skills
     "included_baseline": ".skillspector-included-baseline.yaml",  accepted findings in included skills
-    "exclude": ["tests/fixtures/*"]                    manifest paths to skip (shell globs)
+    "exclude": ["tests/fixtures/*"],                   manifest paths to skip (shell globs)
+    "artifactless_includes": ["acme/hooks-only"]       includes (org/repo[/path]) that bring no skills, agents, rules or commands
   }
 
 The base is taken from --base, then $INCLUDED_SKILLS_BASE, then the policy. Without one
@@ -179,6 +184,11 @@ ledger_has() {
   return 1
 }
 
+artifactless_ok() { # <key>: the policy lists this include as bringing no artifacts
+  [[ -f "$POLICY_FILE" ]] || return 1
+  jq -e --arg k "$1" '(.artifactless_includes // []) | index($k) != null' "$POLICY_FILE" >/dev/null
+}
+
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/included-skills.XXXXXX")"
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
@@ -283,14 +293,30 @@ stage_remote() { # <manifest dir> <keys file: key|ref lines>
   }
   sel="$(cut -d'|' -f1 "$keys" | jq -R . | jq -sc .)"
   all="$(jq -R . "$allkeys" | jq -sc .)"
+
+  # A selected include must be attributable: at least one artifact of the compose has
+  # its key as its source. One that has none would otherwise be skipped without a word,
+  # and the gate would pass it. It fails unless it is the sensor set itself (which brings
+  # sensors and no artifacts) or the policy lists it as bringing none.
+  while IFS= read -r key; do
+    [[ -n "$key" ]] || continue
+    if jq -e --arg k "$key" 'any(.artifacts[]?[]?; .source == $k)' "$compose" >/dev/null; then continue; fi
+    if [[ "$key" == "$SENSOR_SET_REPO/$SENSOR_SET_PATH" ]] || artifactless_ok "$key"; then continue; fi
+    fail "rule 3: $mdir: include $key is added or re-pinned, but ynd compose attributes no skill, agent, rule or command to it, so nothing of it can be scanned; if it brings none, list it in $POLICY_FILE under \"artifactless_includes\" (sources ynd names: $(jq -r '[.artifacts[]?[]?.source] | unique | join(", ")' "$compose"))"
+  done < <(cut -d'|' -f1 "$keys")
+
+  # What is scanned is what the preview delivers under a name, attributed to the one
+  # included source that names it. A local skill of the same name does not exempt it:
+  # ynd merges the two (the local file wins where both have one, and the included
+  # skill's other files still ship), so the delivered tree is staged and scanned whole.
   while IFS="$SEP" read -r kind name source; do
     [[ -n "$kind" ]] || continue
     if [[ "$kind" == AMBIGUOUS ]]; then
-      fail "$mdir: $name is delivered by more than one included source and no local one; pick it from one include"
+      fail "$mdir: $name is delivered by more than one included source; pick it from one include"
       continue
     fi
     key="$source"
-    ref="$(grep -F -- "$key|" "$keys" | head -n1 | cut -d'|' -f2)"
+    ref="$(awk -F'|' -v k="$key" '$1 == k { print $2; exit }' "$keys")"
     org="${key%%/*}"
     rest="${key#*/}"
     repo="${rest%%/*}"
@@ -317,13 +343,15 @@ stage_remote() { # <manifest dir> <keys file: key|ref lines>
     [.artifacts | to_entries[] | .key as $k | .value[] | {kind: $k, name: .name, source: .source}]
     | group_by([.kind, .name])[]
     | . as $g
-    | if ($g | length) == 1 then
-        $g[0] | select(.source as $s | $sel | index($s) != null) | [.kind, .name, .source] | join("\u001f")
-      elif ($g | map(select(.source as $s | ($all | index($s)) == null)) | length) > 0 then
-        empty   # a local artifact of the same name is the one assembled
-      elif ($g | map(select(.source as $s | $sel | index($s) != null)) | length) > 0 then
-        ["AMBIGUOUS", $g[0].name, ""] | join("\u001f")
-      else empty end' "$compose")
+    | ($g | map(.source) | unique | map(select(. as $s | $all | index($s) != null))) as $remote
+    | if ($remote | length) == 0 then empty
+      elif ($remote | length) > 1 then
+        (if ($remote | map(select(. as $s | $sel | index($s) != null)) | length) > 0
+         then ["AMBIGUOUS", $g[0].name, ""] | join("\u001f") else empty end)
+      else
+        $remote[0] | select(. as $s | $sel | index($s) != null)
+        | [$g[0].kind, $g[0].name, .] | join("\u001f")
+      end' "$compose")
 }
 
 SUMMARY_MANIFESTS=0

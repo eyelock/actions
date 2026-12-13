@@ -43,3 +43,17 @@ rules:
 YAML
 (cd "$repo" && bash "$script") || { echo "LIVE FAIL: the baselined skill should pass" >&2; exit 1; }
 echo "ok: live: ynd preview folder scanned by the pinned image; a baseline rule at the staged path accepts it"
+
+# A local skill of the same name does not skip the scan: the real ynd merges the two (the
+# local SKILL.md wins, the included skill's references still ship), and what it delivers
+# is scanned under the included source.
+mkdir -p "$repo/skills/otel-go"
+printf -- '---\nname: otel-go\ndescription: a local skill of the same name\n---\n# local\n' >"$repo/skills/otel-go/SKILL.md"
+rm "$repo/.skillspector-included-baseline.yaml"
+status=0
+out="$(cd "$repo" && bash "$script" 2>&1)" || status=$?
+echo "$out"
+[[ "$status" == 1 ]] || { echo "LIVE FAIL: an overridden included skill should still be scanned and reported (exit 1), got $status" >&2; exit 1; }
+grep -q "ollygarden/opentelemetry-agent-skills/70cd499c8684/otel-go/references/performance.md" <<<"$out" \
+  || { echo "LIVE FAIL: the included file that ships beside the local skill was not scanned" >&2; exit 1; }
+echo "ok: live: a local skill of the same name does not skip the scan of the included one"

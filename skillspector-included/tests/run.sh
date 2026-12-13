@@ -20,7 +20,9 @@ bin="$work/bin"
 mkdir -p "$bin"
 cat >"$bin/ynd" <<'EOF'
 #!/usr/bin/env bash
-# Stub: compose prints $STUB_COMPOSE; preview writes $STUB_SKILLS and $STUB_AGENTS.
+# Stub: compose prints $STUB_COMPOSE; preview writes $STUB_SKILLS, $STUB_AGENTS and
+# $STUB_FILES (further files under .claude/skills, as ynd merges an included skill's
+# files into a local skill of the same name).
 echo "ynd $*" >>"$STUB_LOG"
 case "$1" in
   compose) cat "$STUB_COMPOSE" ;;
@@ -36,6 +38,7 @@ case "$1" in
       printf -- '---\nname: %s\ndescription: stub\n---\n# %s\n' "$s" "$s" >"$out/.claude/skills/$s/SKILL.md"
     done
     for a in ${STUB_AGENTS:-}; do echo "# $a" >"$out/.claude/agents/$a.md"; done
+    for f in ${STUB_FILES:-}; do mkdir -p "$out/.claude/skills/$(dirname "$f")"; echo "# $f" >"$out/.claude/skills/$f"; done
     ;;
   *) exit 64 ;;
 esac
@@ -350,11 +353,26 @@ repo "$r"
 manifest "[{\"git\":\"$A_URL\",\"ref\":\"$SHA1\"}]" >"$r/.agents/harness/plugin.json"
 ledger "$A_URL" "$SHA1" >"$r/.agents/harness/pinned-skills.md"
 commit_all "$r" init
-# a local skill of the same name is the one assembled: the included one is not scanned
-compose_json "mine:acme/skills-a" "mine:."
-STUB_SKILLS="mine" sensor "$r"
-expect_rc 0 "shadowed"
-expect_no_log "^docker" "an included skill shadowed by a local one is not delivered"
+# a local skill of the same name does not exempt the included one: ynd merges them (the
+# local file wins where both have one, the included skill's other files still ship), so the
+# delivered tree is staged under the included source and scanned
+compose_json "mine:acme/skills-a" "mine:seat"
+STUB_SKILLS="mine" STUB_FILES="mine/references/api.md" sensor "$r"
+expect_rc 0 "overridden, clean"
+expect_log "^docker" "an included skill overridden by a local one is still scanned"
+expect_log "stage: acme/skills-a/a1b2c3d4e5f6/mine/SKILL.md" "the delivered skill is staged under the included source"
+expect_log "stage: acme/skills-a/a1b2c3d4e5f6/mine/references/api.md" "the included file that ships beside the local one is staged"
+STUB_SKILLS="mine" STUB_FILES="mine/references/api.md" STUB_DOCKER_EXIT=1 sensor "$r"
+expect_rc 1 "overridden, dirty"
+expect_out "SkillSpector reports active findings" "an override cannot be used to skip the scan"
+# the same under an incremental run: the re-pin of the include scans the overridden skill
+git -C "$r" tag -f base >/dev/null
+manifest "[{\"git\":\"$A_URL\",\"ref\":\"$SHA3\"}]" >"$r/.agents/harness/plugin.json"
+ledger "$A_URL" "$SHA3" >"$r/.agents/harness/pinned-skills.md"
+STUB_SKILLS="mine" STUB_FILES="mine/references/api.md" STUB_DOCKER_EXIT=1 sensor "$r" --base base
+expect_rc 1 "overridden, re-pinned, dirty"
+expect_out "incremental" "overridden, re-pinned"
+git -C "$r" checkout -q -- .
 # two included sources of one name cannot be told apart
 manifest "[{\"git\":\"$A_URL\",\"ref\":\"$SHA1\"},{\"git\":\"$B_URL\",\"ref\":\"$SHA2\"}]" >"$r/.agents/harness/plugin.json"
 ledger "$A_URL" "$SHA1" "$B_URL" "$SHA2" >"$r/.agents/harness/pinned-skills.md"
@@ -371,7 +389,7 @@ STUB_SKILLS="alpha" STUB_AGENTS="helper" sensor "$r"
 expect_rc 0 "agent"
 expect_log "stage: acme/skills-a/a1b2c3d4e5f6/_agents/helper.md" "the agent is staged"
 expect_log "--include acme/skills-a/a1b2c3d4e5f6/_agents" "the agent directory is scanned as a unit"
-echo "ok: shadowed skills are skipped, ambiguous ones fail, included agents are scanned"
+echo "ok: an overridden skill is still scanned, ambiguous ones fail, included agents are scanned"
 
 # --- the included-skills baseline is handed to the scanner ----------------------
 
@@ -380,6 +398,49 @@ STUB_SKILLS="alpha" STUB_AGENTS="helper" sensor "$r"
 expect_log "included-baseline.yaml:/baseline.yaml:ro" "the baseline is mounted"
 expect_log "gate \\. --baseline /baseline.yaml" "the baseline is named"
 echo "ok: the included-skills baseline is handed to the scanner"
+
+# --- an include no compose source matches is never skipped in silence ----------
+
+r="$work/r6"
+repo "$r"
+GL_URL="https://gitlab.example/group/sub/repo"
+manifest "[{\"git\":\"$GL_URL\",\"ref\":\"$SHA1\"}]" >"$r/.agents/harness/plugin.json"
+ledger "$GL_URL" "$SHA1" >"$r/.agents/harness/pinned-skills.md"
+commit_all "$r" init
+# ynd names the source differently from what the include's URL gives: nothing is attributed
+compose_json "alpha:group/sub/repo" "mine:seat"
+STUB_SKILLS="alpha mine" sensor "$r"
+expect_rc 1 "unmatched include"
+expect_out "rule 3: .*include sub/repo is added or re-pinned, but ynd compose attributes no skill" "an unmatched include names itself"
+expect_out "sources ynd names: group/sub/repo, seat" "the message lists what ynd named"
+expect_no_log "^docker" "nothing was staged to scan"
+# the same through an incremental run: a re-pin is not a way past
+git -C "$r" tag -f base >/dev/null
+manifest "[{\"git\":\"$GL_URL\",\"ref\":\"$SHA2\"}]" >"$r/.agents/harness/plugin.json"
+ledger "$GL_URL" "$SHA2" >"$r/.agents/harness/pinned-skills.md"
+STUB_SKILLS="alpha mine" sensor "$r" --base base
+expect_rc 1 "unmatched re-pinned include"
+expect_out "include sub/repo is added or re-pinned" "an unmatched re-pinned include fails"
+# an unchanged unmatched include is not selected, so it is not asked of
+git -C "$r" checkout -q -- .
+sensor "$r" --base base
+expect_rc 0 "unmatched but unchanged"
+# a policy that lists it as bringing no artifacts lets it through
+echo '{"artifactless_includes":["sub/repo"]}' >"$r/included-skills-policy.json"
+manifest "[{\"git\":\"$GL_URL\",\"ref\":\"$SHA2\"}]" >"$r/.agents/harness/plugin.json"
+ledger "$GL_URL" "$SHA2" >"$r/.agents/harness/pinned-skills.md"
+STUB_SKILLS="alpha mine" sensor "$r"
+expect_rc 0 "listed as artifactless"
+# the sensor set itself brings sensors and no artifacts: adding or re-pinning it passes
+rm "$r/included-skills-policy.json"
+manifest "[$(sensor_inc "$SHA1")]" >"$r/.agents/harness/plugin.json"
+ledger "$SENSOR_URL" "$SHA1" >"$r/.agents/harness/pinned-skills.md"
+compose_json "mine:seat"
+STUB_SKILLS="mine" sensor "$r"
+expect_rc 0 "the sensor set on its own"
+expect_out "0 scan\(s\) run" "the sensor set brings nothing to scan"
+expect_no_log "^docker" "the sensor set is not scanned"
+echo "ok: an added or re-pinned include no compose source matches fails by name; the sensor set and a listed include pass"
 
 # --- LIVE: the real ynd and the pinned scanner -----------------------------
 

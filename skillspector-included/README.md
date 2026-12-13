@@ -72,8 +72,22 @@ rules:
 **In-repo includes.** Their skills are copied from the tree to their repository paths and scanned against
 `.skillspector-baseline.yaml`, whose paths are repository paths. The pull request is the pin.
 
-A skill an include brings but a local skill of the same name overrides is not delivered, so it is not
-scanned. Two included sources delivering one name cannot be told apart by `ynd compose`, and fail.
+**Overridden skills.** A local skill and an included one of the same name do not exclude each other:
+`ynd preview` merges them (checked on ynd v0.18.2). The local file wins where both have one, and the
+included skill's other files, its `references/` for one, still ship. So the delivered tree is what is staged,
+under the included source, and scanned whole: a local skill of the same name never skips the scan. (That
+includes the local files of the merged tree, so a finding in either shows under the included skill's path.)
+An agent, rule or command of the same name is staged the same way, as the one file delivered. Two included
+sources delivering one name cannot be told apart by `ynd compose`, and fail.
+
+**An include that cannot be matched.** The script finds an include's skills by the source `ynd compose` names
+for it (`org/repo`, with `/path` when the include has one). An added or re-pinned include to which compose
+attributes no skill, agent, rule or command, such as one on a host without a two-segment `org/repo` or one
+that is only sensors and hooks, **fails** and is named, with the sources compose did name. It is never a
+silent `0 scan(s) run`. The sensor set itself (`eyelock/actions` at `skillspector-included`) brings sensors
+and nothing to scan, so adding or re-pinning it passes. Any other include that really brings nothing is
+listed in the policy file's `artifactless_includes`, which a reviewer sees in the diff and which rescans
+everything when it changes.
 
 ## What rescans everything
 
@@ -98,6 +112,7 @@ with no file gets the defaults:
 | `baseline` | `.skillspector-baseline.yaml` | Accepted findings in in-repo skills. |
 | `included_baseline` | `.skillspector-included-baseline.yaml` | Accepted findings in included skills. |
 | `exclude` | `[]` | Manifest paths to skip, as shell globs. |
+| `artifactless_includes` | `[]` | Includes (`org/repo[/path]`) that bring no skills, agents, rules or commands, so need no scan. Anything not listed (and not the sensor set) that ynd attributes nothing to fails. |
 
 A ledger entry is a paragraph of the ledger (text between blank lines) that holds both the include's URL
 and the full SHA. The URL must not run into a longer repository name.
@@ -129,6 +144,4 @@ staged path.
 ## Not covered
 
 - `delegates_to` entries: a remote delegate is not an include and is not checked.
-- A remote include whose `ynd compose` source cannot be matched to its URL (a host other than a
-  two-segment `org/repo`) is not attributed, so its artifacts are not scanned.
 - This sensor set is not released or tagged. A consumer pins it by commit.
