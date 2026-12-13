@@ -124,10 +124,13 @@ jobs:
           echo "$dir" >> "$GITHUB_PATH"
 
       # Stub ynd and docker cover every rule, and what is and is not rescanned. LIVE
-      # adds the real ynd and the pinned scanner image on a third-party skill.
+      # adds the real ynd and the pinned scanner image on a third-party skill, and a
+      # consumer harness that includes this sensor set by git from eyelock/actions at the
+      # pull request's head commit (SET_REF), the way a harness pins a release.
       - name: Tests
         env:
           LIVE: "1"
+          SET_REF: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash skillspector-included/tests/run.sh
 
   formula-version-strip:

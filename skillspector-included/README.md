@@ -14,8 +14,15 @@ re-pins (below).
 
 ## Use
 
-Include the sensor set by commit, like any other include, and record that pin in the ledger like any
-other:
+The sensor set is released like the actions here: `skillspector-included-v1.0.0` is a release, and
+`skillspector-included-v1` moves to the latest 1.x. A harness pins an include by the full commit SHA, so the
+tag is how you choose a release and the SHA it points at is what you pin and record in the ledger like any
+other include:
+
+```bash
+git ls-remote https://github.com/eyelock/actions 'refs/tags/skillspector-included-v1.0.0^{}'  # an exact release
+git ls-remote https://github.com/eyelock/actions 'refs/tags/skillspector-included-v1^{}'       # the latest 1.x
+```
 
 ```json
 "includes": [
@@ -137,11 +144,23 @@ bash skillspector-included/tests/run.sh          # stub ynd and docker: no netwo
 LIVE=1 bash skillspector-included/tests/run.sh   # also the real ynd and the pinned image
 ```
 
-The tests cover each rule and what is and is not rescanned. The live run assembles a third-party skill
-with `ynd preview`, scans it with the pinned image, and accepts its one finding by a baseline rule at the
-staged path.
+The tests cover each rule, what is and is not rescanned, an include no compose source matches, an overridden
+skill, and the release plan (`scripts/release-plan.mjs` lists this set as `skillspector-included-v<version>`
+with no image). The live run assembles a third-party skill with `ynd preview`, scans it with the pinned image,
+accepts its one finding by a baseline rule at the staged path, checks that a local skill of the same name does
+not skip the scan, and includes this sensor set by git from `eyelock/actions` in a consumer harness, runs it
+under `ynh check` and watches it pass a clean harness and fail an unrecorded include (`SET_REF`, a full
+commit of `eyelock/actions` that is on GitHub, defaults to this checkout's `HEAD`).
+
+## Releasing
+
+The package version in `package.json` is the release's version, and a changeset bumps it like an action's.
+`.agents/harness/plugin.json` repeats it, which changesets do not bump, so `pnpm changeset:version` copies it
+over (`scripts/sync-plugin-version.mjs`), and the tests fail if the two differ. The first merge to `main`
+tags `skillspector-included-v1.0.0` and moves `skillspector-included-v1`; no image is published.
 
 ## Not covered
 
 - `delegates_to` entries: a remote delegate is not an include and is not checked.
-- This sensor set is not released or tagged. A consumer pins it by commit.
+- Tags do not pin: a harness pins the full commit SHA a tag points at (rule 1 applies to this include too),
+  so taking a new release is a re-pin, which rescans everything.

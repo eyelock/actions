@@ -137,6 +137,40 @@ jq -e --arg c "docker run --rm $pinned --version" '.sensors["skillspector-includ
   || fail "version_command does not name the scanner image the script runs ($pinned)"
 echo "ok: a blocking behaviour command sensor, version_command names the pinned scanner"
 
+# --- the sensor set is released like an action ------------------------------
+
+# It is a workspace package whose version is the release's version; plugin.json repeats it.
+repo_root="$(dirname "$set_dir")"
+command -v node >/dev/null 2>&1 || fail "node is needed to test the release plan"
+pkg_version="$(jq -r .version "$set_dir/package.json")"
+[[ "$(jq -r .name "$set_dir/package.json")" == "$(basename "$set_dir")" ]] || fail "package.json is not named for its directory"
+[[ "$(jq -r .version "$manifest_json")" == "$pkg_version" ]] \
+  || fail "plugin.json version $(jq -r .version "$manifest_json") is not the package version $pkg_version (scripts/sync-plugin-version.mjs copies one to the other)"
+grep -qE '^\s*-\s*"?skillspector-included"?\s*$' "$repo_root/pnpm-workspace.yaml" || fail "skillspector-included is not a workspace package"
+# a copy of the release tooling and the package, in a repository with no tags: the plan lists it
+# as skillspector-included-v<version> with a moving -v<major>, and no image; once tagged it is not listed again.
+rp="$work/release-plan"
+mkdir -p "$rp/scripts" "$rp/skillspector-included/.agents/harness"
+cp "$repo_root/scripts/release-plan.mjs" "$repo_root/scripts/sync-plugin-version.mjs" "$rp/scripts/"
+cp "$repo_root/pnpm-workspace.yaml" "$rp/"
+cp "$set_dir/package.json" "$rp/skillspector-included/"
+cp "$manifest_json" "$rp/skillspector-included/.agents/harness/"
+git -C "$rp" init -q -b main && commit_all "$rp" init
+plan="$(node "$rp/scripts/release-plan.mjs" 2>/dev/null)"
+jq -e --arg v "$pkg_version" '.releases | map(select(.action == "skillspector-included"))
+       | length == 1 and .[0].version == $v and .[0].tag == "skillspector-included-v\($v)"
+         and .[0].majorTag == "skillspector-included-v\($v | split(".")[0])" and .[0].image == false' <<<"$plan" >/dev/null \
+  || fail "the release plan does not list skillspector-included as a tagged release without an image: $plan"
+git -C "$rp" tag "skillspector-included-v$pkg_version"
+plan="$(node "$rp/scripts/release-plan.mjs" 2>/dev/null)"
+jq -e '.releases | map(select(.action == "skillspector-included")) | length == 0' <<<"$plan" >/dev/null \
+  || fail "a tagged skillspector-included is listed again: $plan"
+# after a changeset bumps package.json, plugin.json follows
+jq '.version = "1.2.0"' "$rp/skillspector-included/package.json" >"$rp/p.json" && mv "$rp/p.json" "$rp/skillspector-included/package.json"
+node "$rp/scripts/sync-plugin-version.mjs" 2>/dev/null
+[[ "$(jq -r .version "$rp/skillspector-included/.agents/harness/plugin.json")" == 1.2.0 ]] || fail "plugin.json did not follow the package version"
+echo "ok: the sensor set is a workspace package the release plan tags as skillspector-included-v$pkg_version (no image); plugin.json follows the package version"
+
 # --- nothing to measure ----------------------------------------------------
 
 empty="$work/empty"

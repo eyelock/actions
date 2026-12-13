@@ -57,3 +57,51 @@ echo "$out"
 grep -q "ollygarden/opentelemetry-agent-skills/70cd499c8684/otel-go/references/performance.md" <<<"$out" \
   || { echo "LIVE FAIL: the included file that ships beside the local skill was not scanned" >&2; exit 1; }
 echo "ok: live: a local skill of the same name does not skip the scan of the included one"
+
+# The sensor set, included by git from eyelock/actions like any consumer would: ynd resolves
+# the include and finds the sensor in it, and ynh check runs the sensor from the cache. The
+# set brings sensors and no skills, so it passes with nothing to scan. SET_REF is a full commit
+# of eyelock/actions that is on GitHub (CI gives it the pull request's head); it defaults to this
+# checkout's HEAD, which only works once that commit is pushed.
+set_ref="${SET_REF:-$(git -C "$here" rev-parse HEAD)}"
+[[ "$set_ref" =~ ^[0-9a-f]{40}$ ]] || { echo "LIVE FAIL: SET_REF is not a full commit SHA: $set_ref" >&2; exit 1; }
+consumer="$work/consumer"
+mkdir -p "$consumer/.agents/harness"
+git -C "$consumer" init -q -b main
+cat >"$consumer/.agents/harness/plugin.json" <<JSON
+{
+  "name": "consumer",
+  "version": "0.1.0",
+  "includes": [{ "git": "https://github.com/eyelock/actions", "ref": "$set_ref", "path": "skillspector-included" }]
+}
+JSON
+# shellcheck disable=SC2016 # the backticks are Markdown
+printf '# Pinned\n\n## skillspector-included\n\n- **Source:** `https://github.com/eyelock/actions` at `%s`\n' "$set_ref" >"$consumer/.agents/harness/pinned-skills.md"
+compose="$(ynd compose "$consumer" --format json)" || { echo "LIVE FAIL: ynd cannot resolve the sensor set included by git at $set_ref" >&2; exit 1; }
+jq -e '(.includes[0].resolved == true) and (.sensors["skillspector-included"].origin == "include https://github.com/eyelock/actions")' <<<"$compose" >/dev/null \
+  || { echo "LIVE FAIL: the included sensor set did not resolve or did not bring its sensor: $compose" >&2; exit 1; }
+# the folder's own commands are not trust-checked, a remote include's are: accept them as a consumer does
+ynh trust accept "$consumer" >/dev/null
+status=0
+out="$(cd "$consumer" && ynh check . --only skillspector-included 2>&1)" || status=$?
+echo "$out"
+[[ "$status" == 0 ]] || { echo "LIVE FAIL: ynh check of the included sensor set exited $status" >&2; exit 1; }
+grep -q "skillspector-included.*pass" <<<"$out" || { echo "LIVE FAIL: ynh check did not report the sensor as passing" >&2; exit 1; }
+# and it is the real script that ran: an include with no ledger entry beside it makes the same check fail
+cat >"$consumer/.agents/harness/plugin.json" <<JSON
+{
+  "name": "consumer",
+  "version": "0.1.0",
+  "includes": [
+    { "git": "https://github.com/eyelock/actions", "ref": "$set_ref", "path": "skillspector-included" },
+    { "git": "$url", "ref": "$sha", "instructions": false, "pick": ["skills/otel-go"] }
+  ]
+}
+JSON
+ynd compose "$consumer" --format json >/dev/null  # fills the include cache, which trust reads
+ynh trust accept "$consumer" >/dev/null
+status=0
+out="$(cd "$consumer" && ynh check . --only skillspector-included 2>&1)" || status=$?
+echo "$out"
+[[ "$status" != 0 ]] || { echo "LIVE FAIL: ynh check passed a harness with an include the ledger does not name" >&2; exit 1; }
+echo "ok: live: the sensor set included by git from eyelock/actions resolves, runs under ynh check, passes a clean harness and fails an unrecorded include"
