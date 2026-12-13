@@ -1,4 +1,5 @@
 # One package per action. The package version is the action's version.
 packages:
   - "skillspector"
+  - "skillspector-included"
   - "formula-version-strip"

@@ -19,6 +19,8 @@ importers:
 
   skillspector: {}
 
+  skillspector-included: {}
+
 packages:
 
   '@babel/runtime@7.29.10':
