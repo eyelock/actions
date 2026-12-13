@@ -96,6 +96,13 @@ and nothing to scan, so adding or re-pinning it passes. Any other include that r
 listed in the policy file's `artifactless_includes`, which a reviewer sees in the diff and which rescans
 everything when it changes.
 
+An `artifactless_includes` entry is a waiver, and a reviewer has to accept it the way they accept a baseline
+rule. It is matched by `org/repo[/path]`, not by SHA, so **it lasts across re-pins**: a later re-pin of that
+include passes the "nothing attributed" check too, even if the new commit starts bringing skills. Any artifact
+compose does attribute to a listed include is still staged and scanned; the waiver covers only an include whose
+source compose names differently (a GitLab subgroup, say), and so cannot be matched. Accept an entry only for an
+include that really brings sensors or hooks alone, and re-read the include whenever it is re-pinned.
+
 ## What rescans everything
 
 An include is not rescanned while nothing that could change the answer has changed. Everything is
@@ -119,7 +126,7 @@ with no file gets the defaults:
 | `baseline` | `.skillspector-baseline.yaml` | Accepted findings in in-repo skills. |
 | `included_baseline` | `.skillspector-included-baseline.yaml` | Accepted findings in included skills. |
 | `exclude` | `[]` | Manifest paths to skip, as shell globs. |
-| `artifactless_includes` | `[]` | Includes (`org/repo[/path]`) that bring no skills, agents, rules or commands, so need no scan. Anything not listed (and not the sensor set) that ynd attributes nothing to fails. |
+| `artifactless_includes` | `[]` | Includes (`org/repo[/path]`) that bring no skills, agents, rules or commands, so need no scan. Anything not listed (and not the sensor set) that ynd attributes nothing to fails. An entry is a waiver that lasts across re-pins (see above). |
 
 A ledger entry is a paragraph of the ledger (text between blank lines) that holds both the include's URL
 and the full SHA. The URL must not run into a longer repository name.
