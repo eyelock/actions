@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Find the actions whose package version has no release tag yet.
 //
-// Each action is a workspace package; its version is the action's version and
+// Each action is a workspace package (an action has an action.yml; a ynh sensor set
+// has a .agents/harness/plugin.json instead). Its version is the package's version and
 // is released as the tag `<action>-v<version>`, with `<action>-v<major>` moved
 // to it. Prints JSON to stdout:
 //
@@ -33,8 +34,9 @@ const tags = new Set(
 const releases = [];
 for (const dir of dirs) {
   const manifest = join(root, dir, "package.json");
-  if (!existsSync(join(root, dir, "action.yml")) || !existsSync(manifest)) {
-    console.error(`skipping ${dir}: needs action.yml and package.json`);
+  const released = existsSync(join(root, dir, "action.yml")) || existsSync(join(root, dir, ".agents/harness/plugin.json"));
+  if (!released || !existsSync(manifest)) {
+    console.error(`skipping ${dir}: needs action.yml (or .agents/harness/plugin.json) and package.json`);
     continue;
   }
   const { name, version } = JSON.parse(readFileSync(manifest, "utf8"));

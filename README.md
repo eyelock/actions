@@ -6,6 +6,8 @@ its own, so upgrading one never forces an upgrade of another.
 | Action | Use | Image |
 |---|---|---|
 | [skillspector](skillspector/) | `eyelock/actions/skillspector@skillspector-v1` | `ghcr.io/eyelock/skillspector:1` |
+| [formula-version-strip](formula-version-strip/) | `eyelock/actions/formula-version-strip@formula-version-strip-v1` | none |
+| [skillspector-included](skillspector-included/) | a ynh sensor set, not a workflow action: a harness includes it by git at the full commit SHA of `skillspector-included-v1` (or `-v1.0.0`) | none |
 
 ## Versions
 
@@ -16,6 +18,10 @@ outside GitHub Actions.
 
 Pin the major tag to receive fixes, or an exact version (or commit SHA) to upgrade only when
 you choose. A ref that is not a release tag builds the action's image from source.
+
+A ynh sensor set is released the same way (`skillspector-included-v1.0.0`, with
+`skillspector-included-v1` moved to the latest 1.x), but a harness pins an include by the full commit SHA
+the tag points at, not by the tag; see [skillspector-included](skillspector-included/#use).
 
 ## Contributing
 
