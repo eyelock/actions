@@ -12,6 +12,10 @@
 #           change adds or re-pins are scanned, unless something that could change
 #           the outcome has changed, which scans them all.
 #
+# A remote `delegates_to` entry (a whole harness brought in from another repository) is
+# held to the same three rules as an include: pinned, ledgered and scanned. Its harness is
+# fetched at the pinned commit and assembled with `ynd preview`, and what that delivers is scanned.
+#
 # An added or re-pinned include to which ynd compose attributes nothing fails, so an
 # include that cannot be matched to its compose source is never skipped in silence. The
 # sensor set itself, which brings sensors and no artifacts, is the one built-in exception.
@@ -227,6 +231,7 @@ if [[ ! -s "$MANIFESTS" ]]; then
 fi
 
 INCLUDES_JQ='[(.includes // [])[] | select(.git != null)]'
+DELEGATES_JQ='[(.delegates_to // [])[] | select(.git != null)]'
 # shellcheck disable=SC2016 # jq variables, not shell ones
 SENSOR_SET_JQ='[.[] | select((.git | sub("[.]git$"; "") | sub("/$"; "") | endswith($repo)) and ((.path // "") | sub("^/"; "") | sub("/$"; "")) == $path)]'
 
@@ -234,6 +239,15 @@ SENSOR_SET_JQ='[.[] | select((.git | sub("[.]git$"; "") | sub("/$"; "") | endswi
 base_includes() {
   if [[ -n "$BASE" ]] && git cat-file -e "$BASE:$1" 2>/dev/null; then
     git show "$BASE:$1" | jq -cS "$INCLUDES_JQ"
+  else
+    echo '[]'
+  fi
+}
+
+# base_delegates <manifest>: the git delegates_to entries the base had, as a JSON array.
+base_delegates() {
+  if [[ -n "$BASE" ]] && git cat-file -e "$BASE:$1" 2>/dev/null; then
+    git show "$BASE:$1" | jq -cS "$DELEGATES_JQ"
   else
     echo '[]'
   fi
@@ -354,6 +368,51 @@ stage_remote() { # <manifest dir> <keys file: key|ref lines>
       end' "$compose")
 }
 
+stage_delegates() { # <delegates file: key|ref|git|path lines>
+  local dels="$1" key ref git path org repo rest sha12 dir prev base dest kind d n
+  command -v ynd >/dev/null 2>&1 || die "ynd is needed to assemble the delegates (it ships with ynh)"
+  while IFS='|' read -r key ref git path; do
+    [[ -n "$key" ]] || continue
+    org="${key%%/*}"
+    rest="${key#*/}"
+    repo="${rest%%/*}"
+    sha12="${ref:0:12}"
+    NDELEGATES_SCANNED=$((NDELEGATES_SCANNED + 1))
+    dir="$WORK/delegate-$NDELEGATES_SCANNED"
+    prev="$WORK/delegate-preview-$NDELEGATES_SCANNED"
+    git init -q "$dir"
+    git -C "$dir" fetch -q --depth=1 -- "$git" "$ref" 2>"$WORK/git.err" || { cat "$WORK/git.err" >&2; die "could not fetch delegate $git at $ref"; }
+    git -C "$dir" -c advice.detachedHead=false checkout -q FETCH_HEAD
+    base="$dir/${path#/}"
+    [[ -d "$base" ]] || { fail "rule 3: delegate $git at $ref has no directory ${path:-.}"; continue; }
+    ynd preview "$base" -v claude -o "$prev" >/dev/null 2>"$WORK/ynd.err" || {
+      cat "$WORK/ynd.err" >&2
+      die "ynd preview of delegate $git at $ref failed"
+    }
+    dest="$STAGE/$org/$repo/$sha12/_delegate${path:+/${path#/}}"
+    mkdir -p "$dest"
+    if [[ -d "$prev/.claude/skills" ]]; then
+      for d in "$prev"/.claude/skills/*/; do
+        [[ -d "$d" ]] || continue
+        cp -RP "$d" "$dest/$(basename "$d")"
+      done
+    fi
+    for kind in agents rules commands; do
+      [[ -d "$prev/.claude/$kind" ]] || continue
+      mkdir -p "$dest/_$kind"
+      cp -RP "$prev/.claude/$kind/." "$dest/_$kind/"
+      echo "${dest#"$STAGE"/}/_$kind" >>"$STAGE_INCLUDES"
+    done
+    n="$(find "$dest" -type f | wc -l | tr -d ' ')"
+    # A delegate that delivers no file at all cannot be told from one the assembly lost.
+    [[ "$n" -gt 0 ]] || fail "rule 3: delegate $git at $ref delivers no skill, agent, rule or command to scan"
+  done <"$dels"
+}
+
+DELEGATES_SEL="$WORK/delegates-selected"
+: >"$DELEGATES_SEL"
+NDELEGATES=0
+NDELEGATES_SCANNED=0
 SUMMARY_MANIFESTS=0
 while IFS= read -r manifest; do
   SUMMARY_MANIFESTS=$((SUMMARY_MANIFESTS + 1))
@@ -427,11 +486,40 @@ while IFS= read -r manifest; do
     fi
   done 3< <(jq -r "$INCLUDES_JQ | .[] | [.git, (.ref // \"\"), (.path // \"\"), tojson] | join(\"\\u001f\")" "$manifest")
 
+
+  # Remote delegates_to entries: the same three rules as a remote include.
+  base_dlist="$(base_delegates "$manifest")"
+  while IFS="$SEP" read -r git ref path entry <&3; do
+    if is_local_git "$git"; then continue; fi
+    NDELEGATES=$((NDELEGATES + 1))
+    if [[ "$new_manifest" == 1 ]] || ! in_base "$entry" "$base_dlist"; then changed=1; else changed=0; fi
+    ok1=1
+    if ! [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+      ok1=0
+      fail "rule 1: $manifest: delegate $git has ref ${ref:-<none>}, not a full 40-hex commit SHA"
+    fi
+    # The URL is handed to git fetch: only a plain https/ssh URL is fetched, so a value led by
+    # a dash (read as an option, such as --upload-pack=<cmd>) or a helper transport (ext::<cmd>)
+    # never reaches git.
+    if ! [[ "$git" =~ ^(https://|ssh://|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:)[^[:space:]]+$ ]]; then
+      ok1=0
+      fail "rule 1: $manifest: delegate git $git is not an https:// or ssh URL, so it is not fetched"
+    fi
+    if [[ "$ok1" == 1 ]] && ! ledger_has "$(dirname "$manifest")" "$git" "$ref"; then
+      fail "rule 2: $manifest: no ledger entry names delegate $git at $ref (looked in $(dirname "$manifest")/$LEDGER_NAME and the shared ledgers)"
+    fi
+    if [[ "$ok1" == 1 && ( "$RESCAN_ALL" == 1 || "$changed" == 1 ) ]]; then
+      key="$(src_key "$git" "$path")"
+      grep -qxF -- "$key|$ref|$git|$path" "$DELEGATES_SEL" || echo "$key|$ref|$git|$path" >>"$DELEGATES_SEL"
+    fi
+  done 3< <(jq -r "$DELEGATES_JQ | .[] | [.git, (.ref // \"\"), (.path // \"\"), tojson] | join(\"\\u001f\")" "$manifest")
   if [[ -s "$keys" ]]; then
     NREMOTE_SELECTED=$((NREMOTE_SELECTED + 1))
     stage_remote "$mdir" "$keys" "$allkeys"
   fi
 done <"$MANIFESTS"
+
+if [[ -s "$DELEGATES_SEL" ]]; then stage_delegates "$DELEGATES_SEL"; fi
 
 # ----------------------------------------------------------------- scans
 
@@ -485,7 +573,7 @@ fi
 
 mode="incremental"
 if [[ "$RESCAN_ALL" == 1 ]]; then mode="full ($RESCAN_REASONS)"; fi
-echo "included-skills: $SUMMARY_MANIFESTS manifest(s), $NINCLUDES git include(s), $SCANNED scan(s) run, $mode."
+echo "included-skills: $SUMMARY_MANIFESTS manifest(s), $NINCLUDES git include(s), $NDELEGATES remote delegate(s), $SCANNED scan(s) run, $mode."
 if [[ "$FAILS" -gt 0 ]]; then
   echo "included-skills: $FAILS failure(s)."
   exit 1

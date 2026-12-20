@@ -476,6 +476,91 @@ expect_out "0 scan\(s\) run" "the sensor set brings nothing to scan"
 expect_no_log "^docker" "the sensor set is not scanned"
 echo "ok: an added or re-pinned include no compose source matches fails by name; the sensor set and a listed include pass"
 
+# --- delegates_to: a remote delegate is pinned, ledgered and scanned -----------
+
+# The delegate's repository is a local one, reached through git's url rewriting, so its
+# URL is the one the manifest names and the fetch is real.
+D_URL="https://github.com/acme/delegate-a"
+drepo="$work/delegate-src"
+rm -rf "$drepo" && mkdir -p "$drepo/seats/w/.agents/harness" && git -C "$drepo" init -q -b main
+echo '{"name":"w","version":"0.1.0"}' >"$drepo/seats/w/.agents/harness/plugin.json"
+commit_all "$drepo" "delegate"
+DSHA="$(git -C "$drepo" rev-parse HEAD)"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$drepo.insteadOf" GIT_CONFIG_VALUE_0="$D_URL"
+dmanifest() { jq -n --arg r "$1" --arg u "$D_URL" '{name: "h", version: "0.1.0", delegates_to: [({git: $u, path: "seats/w"} + (if $r == "" then {} else {ref: $r} end))]}'; }
+
+d="$work/d1"
+repo "$d"
+dmanifest "$DSHA" >"$d/.agents/harness/plugin.json"
+ledger "$D_URL" "$DSHA" >"$d/.agents/harness/pinned-skills.md"
+commit_all "$d" init
+STUB_SKILLS="wskill" sensor "$d"
+expect_rc 0 "pinned, ledgered, scanned delegate"
+expect_log "^ynd preview .*delegate-1/seats/w -v claude" "the delegate's own harness is assembled"
+expect_log "stage: acme/delegate-a/${DSHA:0:12}/_delegate/seats/w/wskill/SKILL.md" "the delegate's skills are staged"
+expect_log "^docker run" "the delegate is scanned"
+expect_out "1 remote delegate" "the delegate is counted"
+# the scan is not skipped, and its result counts
+STUB_SKILLS="wskill" STUB_DOCKER_EXIT=1 sensor "$d"
+expect_rc 1 "dirty delegate"
+expect_out "SkillSpector reports active findings" "dirty delegate"
+# rule 1: a branch, a short SHA, none
+for bad in main "${DSHA:0:12}" ""; do
+  dmanifest "$bad" >"$d/.agents/harness/plugin.json"
+  STUB_SKILLS="wskill" sensor "$d"
+  expect_rc 1 "unpinned delegate ($bad)"
+  expect_out "rule 1: .*delegate $D_URL" "unpinned delegate ($bad)"
+  expect_no_log "^docker" "an unpinned delegate is not scanned"
+done
+# rule 2: no ledger entry
+dmanifest "$DSHA" >"$d/.agents/harness/plugin.json"
+ledger "$D_URL" "$SHA1" >"$d/.agents/harness/pinned-skills.md"
+STUB_SKILLS="wskill" sensor "$d"
+expect_rc 1 "unrecorded delegate"
+expect_out "rule 2: .*no ledger entry names delegate $D_URL at $DSHA" "unrecorded delegate"
+# an in-repo delegate has no ref to pin and is not checked here
+jq -n '{name:"h",version:"0.1.0",delegates_to:[{git:".",path:"harnesses/x"}]}' >"$d/.agents/harness/plugin.json"
+STUB_SKILLS="wskill" sensor "$d"
+expect_rc 0 "in-repo delegate"
+# rule 1: a git value that git would read as an option, or a helper transport, is refused unfetched
+dmanifest "$DSHA" >"$d/.agents/harness/plugin.json"
+ledger "$D_URL" "$DSHA" >"$d/.agents/harness/pinned-skills.md"
+for evil in "--upload-pack=touch $work/pwned;" "-c core.x=y" "ext::sh -c 'touch $work/pwned'" "file:///tmp/x"; do
+  jq -n --arg u "$evil" --arg r "$DSHA" '{name:"h",version:"0.1.0",delegates_to:[{git:$u,ref:$r,path:"seats/w"}]}' >"$d/.agents/harness/plugin.json"
+  ledger "$evil" "$DSHA" >"$d/.agents/harness/pinned-skills.md"
+  STUB_SKILLS="wskill" sensor "$d"
+  expect_rc 1 "unsafe delegate git ($evil)"
+  expect_out "rule 1: .*is not an https:// or ssh URL" "unsafe delegate git ($evil)"
+  [[ ! -e "$work/pwned" ]] || fail "unsafe delegate git ($evil): a command ran"
+  expect_no_log "^docker" "an unsafe delegate is not scanned"
+done
+dmanifest "$DSHA" >"$d/.agents/harness/plugin.json"
+ledger "$D_URL" "$DSHA" >"$d/.agents/harness/pinned-skills.md"
+# rule 3: a delegate whose path is missing at that commit, and one that delivers nothing
+jq -n --arg u "$D_URL" --arg r "$DSHA" '{name:"h",version:"0.1.0",delegates_to:[{git:$u,ref:$r,path:"seats/none"}]}' >"$d/.agents/harness/plugin.json"
+STUB_SKILLS="wskill" sensor "$d"
+expect_rc 1 "delegate with a missing path"
+expect_out "rule 3: .*has no directory seats/none" "delegate with a missing path"
+expect_no_log "^docker" "a delegate with a missing path is not scanned"
+dmanifest "$DSHA" >"$d/.agents/harness/plugin.json"
+STUB_SKILLS="" sensor "$d"
+expect_rc 1 "delegate that delivers nothing"
+expect_out "rule 3: .*delivers no skill, agent, rule or command to scan" "delegate that delivers nothing"
+echo "ok: a remote delegate must be pinned to a full SHA, recorded in the ledger and scanned; an in-repo one is not checked"
+
+# an unchanged delegate is not rescanned; an added or re-pinned one is
+dmanifest "$DSHA" >"$d/.agents/harness/plugin.json"
+ledger "$D_URL" "$DSHA" >"$d/.agents/harness/pinned-skills.md"
+git_q -C "$d" add -A && git_q -C "$d" commit -q --allow-empty -m "delegate recorded"
+STUB_SKILLS="wskill" sensor "$d" --base HEAD
+expect_rc 0 "unchanged delegate"
+expect_no_log "^docker" "an unchanged delegate is not rescanned"
+jq '.delegates_to[0].model = "opus"' "$d/.agents/harness/plugin.json" >"$work/m.json" && mv "$work/m.json" "$d/.agents/harness/plugin.json"
+STUB_SKILLS="wskill" sensor "$d" --base HEAD
+expect_rc 0 "changed delegate entry"
+expect_log "^docker run" "a changed delegate entry is rescanned"
+echo "ok: an unchanged delegate is not rescanned; a changed one is"
+
 # --- LIVE: the real ynd and the pinned scanner -----------------------------
 
 if [[ "${LIVE:-}" == 1 ]]; then

@@ -2,7 +2,7 @@
   "$schema": "https://eyelock.github.io/ynh/schema/plugin.schema.json",
   "name": "skillspector-included",
   "version": "1.0.0",
-  "description": "A ynh sensor set: scans the skills a harness brings in from other repositories, and checks that each git include is pinned and recorded in a ledger.",
+  "description": "A ynh sensor set: scans the skills a harness brings in from other repositories, and checks that each git include and each remote delegates_to entry is pinned and recorded in a ledger.",
   "sensors": {
     "skillspector-included": {
       "category": "behaviour",
