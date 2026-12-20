@@ -522,6 +522,30 @@ expect_out "rule 2: .*no ledger entry names delegate $D_URL at $DSHA" "unrecorde
 jq -n '{name:"h",version:"0.1.0",delegates_to:[{git:".",path:"harnesses/x"}]}' >"$d/.agents/harness/plugin.json"
 STUB_SKILLS="wskill" sensor "$d"
 expect_rc 0 "in-repo delegate"
+# rule 1: a git value that git would read as an option, or a helper transport, is refused unfetched
+dmanifest "$DSHA" >"$d/.agents/harness/plugin.json"
+ledger "$D_URL" "$DSHA" >"$d/.agents/harness/pinned-skills.md"
+for evil in "--upload-pack=touch $work/pwned;" "-c core.x=y" "ext::sh -c 'touch $work/pwned'" "file:///tmp/x"; do
+  jq -n --arg u "$evil" --arg r "$DSHA" '{name:"h",version:"0.1.0",delegates_to:[{git:$u,ref:$r,path:"seats/w"}]}' >"$d/.agents/harness/plugin.json"
+  ledger "$evil" "$DSHA" >"$d/.agents/harness/pinned-skills.md"
+  STUB_SKILLS="wskill" sensor "$d"
+  expect_rc 1 "unsafe delegate git ($evil)"
+  expect_out "rule 1: .*is not an https:// or ssh URL" "unsafe delegate git ($evil)"
+  [[ ! -e "$work/pwned" ]] || fail "unsafe delegate git ($evil): a command ran"
+  expect_no_log "^docker" "an unsafe delegate is not scanned"
+done
+dmanifest "$DSHA" >"$d/.agents/harness/plugin.json"
+ledger "$D_URL" "$DSHA" >"$d/.agents/harness/pinned-skills.md"
+# rule 3: a delegate whose path is missing at that commit, and one that delivers nothing
+jq -n --arg u "$D_URL" --arg r "$DSHA" '{name:"h",version:"0.1.0",delegates_to:[{git:$u,ref:$r,path:"seats/none"}]}' >"$d/.agents/harness/plugin.json"
+STUB_SKILLS="wskill" sensor "$d"
+expect_rc 1 "delegate with a missing path"
+expect_out "rule 3: .*has no directory seats/none" "delegate with a missing path"
+expect_no_log "^docker" "a delegate with a missing path is not scanned"
+dmanifest "$DSHA" >"$d/.agents/harness/plugin.json"
+STUB_SKILLS="" sensor "$d"
+expect_rc 1 "delegate that delivers nothing"
+expect_out "rule 3: .*delivers no skill, agent, rule or command to scan" "delegate that delivers nothing"
 echo "ok: a remote delegate must be pinned to a full SHA, recorded in the ledger and scanned; an in-repo one is not checked"
 
 # an unchanged delegate is not rescanned; an added or re-pinned one is

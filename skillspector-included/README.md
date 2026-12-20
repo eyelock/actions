@@ -108,7 +108,8 @@ include that really brings sensors or hooks alone, and re-read the include whene
 A remote `delegates_to` entry (`git` a URL, with `ref` and `path`) brings a whole harness, skills included, from
 another repository, so it is checked like an include:
 
-1. **Pinned.** `ref` is a full 40-hex commit SHA.
+1. **Pinned.** `ref` is a full 40-hex commit SHA, and `git` is an `https://` or `ssh://` URL (or `user@host:path`):
+   a value that git could read as an option (led by a dash) or as a helper transport (`ext::`) fails rule 1 and is never fetched.
 2. **Recorded.** A ledger entry (the manifest's own or a shared ledger) names the delegate's URL and the same SHA.
 3. **Scanned.** The script fetches the delegate at that commit, assembles its harness at `path` with
    `ynd preview`, and scans what that delivers, staged as `<org>/<repo>/<sha12>/_delegate/<path>/<skill>/`

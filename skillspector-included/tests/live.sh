@@ -105,3 +105,44 @@ out="$(cd "$consumer" && ynh check . --only skillspector-included 2>&1)" || stat
 echo "$out"
 [[ "$status" != 0 ]] || { echo "LIVE FAIL: ynh check passed a harness with an include the ledger does not name" >&2; exit 1; }
 echo "ok: live: the sensor set included by git from eyelock/actions resolves, runs under ynh check, passes a clean harness and fails an unrecorded include"
+
+# A remote delegates_to entry: a harness in another repository, fetched at its pinned commit,
+# assembled by the real ynd preview and scanned. The delegate's skills are staged one level deeper
+# than an include's (<org>/<repo>/<sha12>/_delegate/<path>/<skill>/): the scanner must still find
+# them there, and a baseline rule at that staged path must match. The delegate's repository is a
+# local one, reached through git's url rewriting, and carries the otel-go skill from above.
+durl="https://github.com/acme/live-delegate"
+dsrc="$work/delegate-src"
+git clone -q "$url" "$work/otel-src"
+git -C "$work/otel-src" -c advice.detachedHead=false checkout -q "$sha"
+mkdir -p "$dsrc/seats/w/.agents/harness" "$dsrc/seats/w/skills"
+cp -R "$work/otel-src/skills/otel-go" "$dsrc/seats/w/skills/otel-go"
+echo '{"name":"w","version":"0.1.0"}' >"$dsrc/seats/w/.agents/harness/plugin.json"
+git -C "$dsrc" init -q -b main
+git -C "$dsrc" add -A
+git -C "$dsrc" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m delegate
+dsha="$(git -C "$dsrc" rev-parse HEAD)"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$dsrc.insteadOf" GIT_CONFIG_VALUE_0="$durl"
+drepo="$work/drepo"
+mkdir -p "$drepo/.agents/harness"
+git -C "$drepo" init -q -b main
+cat >"$drepo/.agents/harness/plugin.json" <<JSON
+{ "name": "dlive", "version": "0.1.0", "delegates_to": [{ "git": "$durl", "ref": "$dsha", "path": "seats/w" }] }
+JSON
+# shellcheck disable=SC2016 # the backticks are Markdown
+printf '# Pinned\n\n## live-delegate\n\n- **Source:** `%s` at `%s`\n' "$durl" "$dsha" >"$drepo/.agents/harness/pinned-skills.md"
+status=0
+out="$(cd "$drepo" && bash "$script" 2>&1)" || status=$?
+echo "$out"
+[[ "$status" == 1 ]] || { echo "LIVE FAIL: the unbaselined delegate skill should be reported (exit 1), got $status" >&2; exit 1; }
+staged="acme/live-delegate/${dsha:0:12}/_delegate/seats/w/otel-go/references/performance.md"
+grep -q "$staged" <<<"$out" || { echo "LIVE FAIL: the delegate's finding is not named by its staged path ($staged)" >&2; exit 1; }
+cat >"$drepo/.skillspector-included-baseline.yaml" <<YAML
+version: 2
+rules:
+  - id: "EA4"
+    path: "$staged"
+    reason: "Advice to bound memory, not code that consumes it (live test)."
+YAML
+(cd "$drepo" && bash "$script") || { echo "LIVE FAIL: the baselined delegate skill should pass" >&2; exit 1; }
+echo "ok: live: a delegate's skill is found and scanned at its nested staged path, and a baseline rule at that path accepts it"

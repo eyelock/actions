@@ -381,7 +381,7 @@ stage_delegates() { # <delegates file: key|ref|git|path lines>
     dir="$WORK/delegate-$NDELEGATES_SCANNED"
     prev="$WORK/delegate-preview-$NDELEGATES_SCANNED"
     git init -q "$dir"
-    git -C "$dir" fetch -q --depth=1 "$git" "$ref" 2>"$WORK/git.err" || { cat "$WORK/git.err" >&2; die "could not fetch delegate $git at $ref"; }
+    git -C "$dir" fetch -q --depth=1 -- "$git" "$ref" 2>"$WORK/git.err" || { cat "$WORK/git.err" >&2; die "could not fetch delegate $git at $ref"; }
     git -C "$dir" -c advice.detachedHead=false checkout -q FETCH_HEAD
     base="$dir/${path#/}"
     [[ -d "$base" ]] || { fail "rule 3: delegate $git at $ref has no directory ${path:-.}"; continue; }
@@ -497,6 +497,13 @@ while IFS= read -r manifest; do
     if ! [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
       ok1=0
       fail "rule 1: $manifest: delegate $git has ref ${ref:-<none>}, not a full 40-hex commit SHA"
+    fi
+    # The URL is handed to git fetch: only a plain https/ssh URL is fetched, so a value led by
+    # a dash (read as an option, such as --upload-pack=<cmd>) or a helper transport (ext::<cmd>)
+    # never reaches git.
+    if ! [[ "$git" =~ ^(https://|ssh://|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:)[^[:space:]]+$ ]]; then
+      ok1=0
+      fail "rule 1: $manifest: delegate git $git is not an https:// or ssh URL, so it is not fetched"
     fi
     if [[ "$ok1" == 1 ]] && ! ledger_has "$(dirname "$manifest")" "$git" "$ref"; then
       fail "rule 2: $manifest: no ledger entry names delegate $git at $ref (looked in $(dirname "$manifest")/$LEDGER_NAME and the shared ledgers)"
