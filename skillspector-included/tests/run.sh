@@ -407,13 +407,29 @@ STUB_SKILLS="mine" STUB_FILES="mine/references/api.md" STUB_DOCKER_EXIT=1 sensor
 expect_rc 1 "overridden, re-pinned, dirty"
 expect_out "incremental" "overridden, re-pinned"
 git -C "$r" checkout -q -- .
-# two included sources of one name cannot be told apart
+# one name from two pinned sources is assembled and scanned for each source, by its declared source
 manifest "[{\"git\":\"$A_URL\",\"ref\":\"$SHA1\"},{\"git\":\"$B_URL\",\"ref\":\"$SHA2\"}]" >"$r/.agents/harness/plugin.json"
 ledger "$A_URL" "$SHA1" "$B_URL" "$SHA2" >"$r/.agents/harness/pinned-skills.md"
 compose_json "dup:acme/skills-a" "dup:acme/skills-b"
 STUB_SKILLS="dup" sensor "$r"
-expect_rc 1 "ambiguous"
-expect_out "dup is delivered by more than one" "ambiguous"
+expect_rc 0 "same name, two pinned sources, clean"
+expect_log "stage: acme/skills-a/a1b2c3d4e5f6/dup/SKILL.md" "the name is staged under the first source"
+expect_log "stage: acme/skills-b/b2c3d4e5f6a1/dup/SKILL.md" "the name is staged under the second source"
+[[ "$(grep -c '^ynd preview .*solo-' "$STUB_LOG")" == 2 ]] || fail "each source should be previewed on its own"
+STUB_SKILLS="dup" STUB_DOCKER_EXIT=1 sensor "$r"
+expect_rc 1 "same name, two pinned sources, dirty"
+expect_out "SkillSpector reports active findings" "a finding in either source fails the gate"
+# either source unpinned or unrecorded fails
+manifest "[{\"git\":\"$A_URL\",\"ref\":\"$SHA1\"},{\"git\":\"$B_URL\",\"ref\":\"main\"}]" >"$r/.agents/harness/plugin.json"
+STUB_SKILLS="dup" sensor "$r"
+expect_rc 1 "same name, second source unpinned"
+expect_out "rule 1" "an unpinned source fails"
+manifest "[{\"git\":\"$A_URL\",\"ref\":\"$SHA1\"},{\"git\":\"$B_URL\",\"ref\":\"$SHA2\"}]" >"$r/.agents/harness/plugin.json"
+ledger "$A_URL" "$SHA1" >"$r/.agents/harness/pinned-skills.md"
+STUB_SKILLS="dup" sensor "$r"
+expect_rc 1 "same name, second source unrecorded"
+expect_out "rule 2" "an unrecorded source fails"
+ledger "$A_URL" "$SHA1" "$B_URL" "$SHA2" >"$r/.agents/harness/pinned-skills.md"
 # an included agent is staged and scanned as an included directory
 compose_json "alpha:acme/skills-a"
 jq '.artifacts.agents = [{"name":"helper","source":"acme/skills-a"}]' "$STUB_COMPOSE" >"$work/c.json" && mv "$work/c.json" "$STUB_COMPOSE"
@@ -423,7 +439,7 @@ STUB_SKILLS="alpha" STUB_AGENTS="helper" sensor "$r"
 expect_rc 0 "agent"
 expect_log "stage: acme/skills-a/a1b2c3d4e5f6/_agents/helper.md" "the agent is staged"
 expect_log "--include acme/skills-a/a1b2c3d4e5f6/_agents" "the agent directory is scanned as a unit"
-echo "ok: an overridden skill is still scanned, ambiguous ones fail, included agents are scanned"
+echo "ok: an overridden skill is still scanned, one name from two sources is scanned for each, included agents are scanned"
 
 # --- the included-skills baseline is handed to the scanner ----------------------
 

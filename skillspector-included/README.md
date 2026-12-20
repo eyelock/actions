@@ -85,7 +85,10 @@ included skill's other files, its `references/` for one, still ship. So the deli
 under the included source, and scanned whole: a local skill of the same name never skips the scan. (That
 includes the local files of the merged tree, so a finding in either shows under the included skill's path.)
 An agent, rule or command of the same name is staged the same way, as the one file delivered. Two included
-sources delivering one name cannot be told apart by `ynd compose`, and fail.
+sources delivering one name are told apart by each include's declared source: `ynd compose` names no
+commit for an artifact, so each selected source is assembled on its own (`ynd preview` of the harness
+with only that include) and staged and scanned under its own source and commit. Each must be pinned,
+recorded and clean, or the gate fails.
 
 **An include that cannot be matched.** The script finds an include's skills by the source `ynd compose` names
 for it (`org/repo`, with `/path` when the include has one). An added or re-pinned include to which compose
