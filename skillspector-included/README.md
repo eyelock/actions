@@ -2,7 +2,7 @@
 
 A [ynh](https://github.com/eyelock/ynh) sensor set that gates what a harness brings in from other
 repositories. One blocking command sensor, `skillspector-included`, checks every git include of every
-harness manifest in the tree it measures:
+harness manifest in the tree it measures, and holds every remote `delegates_to` entry to the same rules:
 
 1. **Pinned.** A remote include's `ref` is a full 40-hex commit SHA, not a branch, a tag or a short SHA.
 2. **Recorded.** A ledger entry names the include's URL and the same SHA.
@@ -103,6 +103,22 @@ compose does attribute to a listed include is still staged and scanned; the waiv
 source compose names differently (a GitLab subgroup, say), and so cannot be matched. Accept an entry only for an
 include that really brings sensors or hooks alone, and re-read the include whenever it is re-pinned.
 
+## Delegates
+
+A remote `delegates_to` entry (`git` a URL, with `ref` and `path`) brings a whole harness, skills included, from
+another repository, so it is checked like an include:
+
+1. **Pinned.** `ref` is a full 40-hex commit SHA.
+2. **Recorded.** A ledger entry (the manifest's own or a shared ledger) names the delegate's URL and the same SHA.
+3. **Scanned.** The script fetches the delegate at that commit, assembles its harness at `path` with
+   `ynd preview`, and scans what that delivers, staged as `<org>/<repo>/<sha12>/_delegate/<path>/<skill>/`
+   (agents, rules and commands as `_agents`, `_rules` and `_commands` beside them), against the
+   included-skills baseline. It runs when the change adds or re-pins the entry, changes it in any other way
+   (a changed `model`, say), or when everything is rescanned. A delegate that delivers nothing to scan fails.
+
+A delegate whose `git` is `.` or begins with `.` is in the repository: it has no ref to pin and the pull request
+is the pin, as for an in-repo include. Fetching a delegate needs the network and `git`.
+
 ## What rescans everything
 
 An include is not rescanned while nothing that could change the answer has changed. Everything is
@@ -168,6 +184,6 @@ tags `skillspector-included-v1.0.0` and moves `skillspector-included-v1`; no ima
 
 ## Not covered
 
-- `delegates_to` entries: a remote delegate is not an include and is not checked.
+- A delegate's own includes and delegates are followed only as far as `ynd preview` assembles them in the scan; each is pinned and ledgered by the delegate's own manifest, which this sensor checks when it runs there.
 - Tags do not pin: a harness pins the full commit SHA a tag points at (rule 1 applies to this include too),
   so taking a new release is a re-pin, which rescans everything.
