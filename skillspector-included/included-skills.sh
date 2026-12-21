@@ -329,10 +329,13 @@ stage_remote() { # <manifest dir> <keys file: key|ref lines> <all keys file> <en
     fail "rule 3: $mdir: include $key is added or re-pinned, but ynd compose attributes no skill, agent, rule or command to it, so nothing of it can be scanned; if it brings none, list it in $POLICY_FILE under \"artifactless_includes\" (sources ynd names: $(jq -r '[.artifacts[]?[]?.source] | unique | join(", ")' "$compose"))"
   done < <(cut -d'|' -f1 "$keys")
 
-  # What is scanned is what the preview delivers under a name, attributed to the one
-  # included source that names it. A local skill of the same name does not exempt it:
-  # ynd merges the two (the local file wins where both have one, and the included
-  # skill's other files still ship), so the delivered tree is staged and scanned whole.
+  # What is scanned is what the preview delivers under a name. With one included
+  # source naming it, a local skill of the same name does not exempt it: ynd merges
+  # the two (the local file wins where both have one, and the included skill's other
+  # files still ship), so the merged tree is staged and scanned whole. With two
+  # sources naming it (MULTI), each is staged from a solo preview holding only that
+  # include, so a local skill of the same name is not in what is staged and its files
+  # are not scanned here; they are in the pull request, which is reviewed as code.
   while IFS="$SEP" read -r kind name source; do
     [[ -n "$kind" ]] || continue
     solo=""

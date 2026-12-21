@@ -82,13 +82,20 @@ rules:
 **Overridden skills.** A local skill and an included one of the same name do not exclude each other:
 `ynd preview` merges them (checked on ynd v0.18.2). The local file wins where both have one, and the
 included skill's other files, its `references/` for one, still ship. So the delivered tree is what is staged,
-under the included source, and scanned whole: a local skill of the same name never skips the scan. (That
-includes the local files of the merged tree, so a finding in either shows under the included skill's path.)
+under the included source, and scanned whole: when one source delivers the name, a local skill of the same
+name never skips the scan. (That includes the local files of the merged tree, so a finding in either shows
+under the included skill's path.)
 An agent, rule or command of the same name is staged the same way, as the one file delivered. Two included
 sources delivering one name are told apart by each include's declared source: `ynd compose` names no
 commit for an artifact, so each selected source is assembled on its own (`ynd preview` of the harness
 with only that include) and staged and scanned under its own source and commit. Each must be pinned,
 recorded and clean, or the gate fails.
+
+What is scanned differs there: the solo harness holds only that include, so a local skill of the same name is
+not in what is staged, and its files, though delivered, are not scanned by this gate. (Before the two-source
+path existed, the name failed closed.) This is safe because the local files are in the pull request itself,
+reviewed like any other change to the repository, while the gate's job is to cover what the pull request
+does not show: an include's content at its pin. The included files of each source are still scanned whole.
 
 **An include that cannot be matched.** The script finds an include's skills by the source `ynd compose` names
 for it (`org/repo`, with `/path` when the include has one). An added or re-pinned include to which compose
