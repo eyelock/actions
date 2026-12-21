@@ -4,8 +4,8 @@
 # is what is installed, so a moved tag upstream cannot change what gates a
 # merge. Bump both together (the upstream workflow does this).
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS builder
-ARG SKILLSPECTOR_VERSION=v2.13.0
-ARG SKILLSPECTOR_COMMIT=091a509b3d6ba8ff5be528966e1f43c2e68cf214
+ARG SKILLSPECTOR_VERSION=v2.14.0
+ARG SKILLSPECTOR_COMMIT=507556b02a3025923859f9e6bc3b539d46ef8c4e
 RUN apt-get update \
     && apt-get install --no-install-recommends -y git \
     && rm -rf /var/lib/apt/lists/*
@@ -14,8 +14,8 @@ RUN python -m venv /opt/skillspector \
        "skillspector @ git+https://github.com/NVIDIA/SkillSpector.git@${SKILLSPECTOR_COMMIT}"
 
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
-ARG SKILLSPECTOR_VERSION=v2.13.0
-ARG SKILLSPECTOR_COMMIT=091a509b3d6ba8ff5be528966e1f43c2e68cf214
+ARG SKILLSPECTOR_VERSION=v2.14.0
+ARG SKILLSPECTOR_COMMIT=507556b02a3025923859f9e6bc3b539d46ef8c4e
 LABEL org.opencontainers.image.source="https://github.com/eyelock/actions" \
       org.opencontainers.image.description="NVIDIA SkillSpector with a gate that fails on any un-baselined finding" \
       org.opencontainers.image.licenses="MIT" \
