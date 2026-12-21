@@ -283,11 +283,15 @@ tree_changed() { # <repo-relative dir>: the change touches it
 # artifact, so when two includes deliver one name the combined preview cannot say whose files
 # are whose; the include's declared source can, so each is assembled on its own.
 solo_preview() {
-  local mdir="$1" key="$2" entries="$3" dir
-  dir="$WORK/solo-$(printf '%s' "$key" | tr -c 'A-Za-z0-9' '_')"
+  local mdir="$1" key="$2" entries="$3" dir entry id
+  entry="$(jq -c --arg k "$key" 'select(.key == $k) | .entry' "$entries" | head -n1)"
+  # keyed by the manifest and the whole include entry (ref and pick, not the source alone), so
+  # a preview is only ever reused for the very include it was built from
+  id="$(printf '%s\n%s' "$mdir" "$entry" | cksum | tr -c '0-9' '_')"
+  dir="$WORK/solo-$(printf '%s' "$key" | tr -c 'A-Za-z0-9' '_')-$id"
   if [[ ! -d "$dir/out" ]]; then
     mkdir -p "$dir/h/.agents/harness"
-    jq -c --arg k "$key" 'select(.key == $k) | .entry' "$entries" | head -n1 |
+    printf '%s\n' "$entry" |
       jq -s --slurpfile m "$mdir/.agents/harness/plugin.json" \
         '{name: ($m[0].name // "solo"), version: ($m[0].version // "0.0.0"), includes: .}' >"$dir/h/.agents/harness/plugin.json"
     ynd preview "$dir/h" -v claude -o "$dir/out" >/dev/null 2>"$WORK/ynd.err" || {

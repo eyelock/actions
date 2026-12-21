@@ -28,6 +28,7 @@ case "$1" in
   compose) cat "$STUB_COMPOSE" ;;
   preview)
     out=""
+    hdir="$2"
     while [[ $# -gt 0 ]]; do
       if [[ "$1" == -o ]]; then out="$2"; fi
       shift
@@ -36,6 +37,9 @@ case "$1" in
     for s in $STUB_SKILLS; do
       mkdir -p "$out/.claude/skills/$s"
       printf -- '---\nname: %s\ndescription: stub\n---\n# %s\n' "$s" "$s" >"$out/.claude/skills/$s/SKILL.md"
+      # a preview of one include (solo) is built from its ref, so say which: the content
+      # then shows which commit a staged skill came from
+      case "$hdir" in *solo-*) echo "# built-from: $(jq -r '[.includes[]?.ref] | join(",")' "$hdir/.agents/harness/plugin.json")" >>"$out/.claude/skills/$s/SKILL.md" ;; esac
     done
     for a in ${STUB_AGENTS:-}; do echo "# $a" >"$out/.claude/agents/$a.md"; done
     for f in ${STUB_FILES:-}; do mkdir -p "$out/.claude/skills/$(dirname "$f")"; echo "# $f" >"$out/.claude/skills/$f"; done
@@ -56,6 +60,7 @@ while [[ $# -gt 0 ]]; do
 done
 if [[ -n "$stage" ]]; then
   (cd "$stage" && find . -type f | sed 's|^\./||' | sort | sed 's|^|stage: |') >>"$STUB_LOG"
+  (cd "$stage" && grep -r '^# built-from: ' . | sed 's|^\./|content: |') >>"$STUB_LOG" || true
 fi
 echo "stub scanner: ${STUB_DOCKER_MSG:-0 active finding(s)}"
 exit "${STUB_DOCKER_EXIT:-0}"
@@ -419,6 +424,21 @@ expect_log "stage: acme/skills-b/b2c3d4e5f6a1/dup/SKILL.md" "the name is staged 
 STUB_SKILLS="dup" STUB_DOCKER_EXIT=1 sensor "$r"
 expect_rc 1 "same name, two pinned sources, dirty"
 expect_out "SkillSpector reports active findings" "a finding in either source fails the gate"
+# two harnesses include the one name from two sources, one source pinned at a different commit
+# in each: a solo preview is never reused for another include entry, so each staged commit holds
+# the content built from that commit
+r2="$work/r5b"
+repo "$r2"
+for h in h1:"$SHA2" h2:"$SHA3"; do
+  mkdir -p "$r2/harnesses/${h%%:*}/.agents/harness"
+  manifest "[{\"git\":\"$A_URL\",\"ref\":\"$SHA1\"},{\"git\":\"$B_URL\",\"ref\":\"${h#*:}\"}]" >"$r2/harnesses/${h%%:*}/.agents/harness/plugin.json"
+  ledger "$A_URL" "$SHA1" "$B_URL" "${h#*:}" >"$r2/harnesses/${h%%:*}/.agents/harness/pinned-skills.md"
+done
+compose_json "dup:acme/skills-a" "dup:acme/skills-b"
+STUB_SKILLS="dup" sensor "$r2"
+expect_log "content: acme/skills-b/b2c3d4e5f6a1/dup/SKILL.md:# built-from: $SHA2" "the first harness stages the content built from its commit"
+expect_log "content: acme/skills-b/c3d4e5f6a1b2/dup/SKILL.md:# built-from: $SHA3" "the second harness stages the content built from its own commit, not the first's"
+
 # either source unpinned or unrecorded fails
 manifest "[{\"git\":\"$A_URL\",\"ref\":\"$SHA1\"},{\"git\":\"$B_URL\",\"ref\":\"main\"}]" >"$r/.agents/harness/plugin.json"
 STUB_SKILLS="dup" sensor "$r"
