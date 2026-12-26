@@ -10,6 +10,11 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    # v2 of the action needs Changesets CLI v3 and renames its inputs; on v2
+    # CLI the Version workflow fails. Move both together, by hand.
+    ignore:
+      - dependency-name: changesets/action
+        update-types: ["version-update:semver-major"]
 
   # The Python base image digest. SkillSpector itself is bumped by
   # .github/workflows/skillspector-upstream.yml.
