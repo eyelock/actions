@@ -5,14 +5,18 @@ name: Dependabot changeset
 # or an empty changeset when it only touches repository tooling. The commit
 # is made as the eyelock-actions-bot GitHub App, so CI runs again on it.
 #
-# pull_request_target runs this file as it is on the base branch, with the
-# app's key, so it never checks out or runs the pull request's code: it reads
-# the list of changed files and writes the changeset through the API.
+# It runs when CI starts on a Dependabot branch, not on pull_request_target:
+# GitHub blocks that event in public repositories unless an Actions policy
+# allows it, and the run ends in startup_failure. workflow_run runs this file
+# as it is on the default branch (develop), with the app's key, so it never
+# checks out or runs the pull request's code: it reads the list of changed
+# files and writes the changeset through the API.
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize]
-    branches: [develop]
+  workflow_run:
+    workflows: [CI]
+    types: [requested]
+    branches: ["dependabot/**"]
 
 permissions:
   contents: read
@@ -21,8 +25,8 @@ jobs:
   changeset:
     name: Add a changeset
     if: >-
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Bot token
@@ -38,11 +42,19 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
           REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
-          BRANCH: ${{ github.event.pull_request.head.ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          TITLE: ${{ github.event.pull_request.title }}
+          OWNER: ${{ github.repository_owner }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
+          # The workflow_run event does not carry the pull request's title or
+          # author, so read the branch's open pull request into develop.
+          pr="$(gh api "repos/$REPO/pulls?state=open&base=develop&head=$OWNER:$BRANCH" \
+            --jq '.[] | select(.user.login == "dependabot[bot]") | [.number, .base.sha, .title] | @tsv')"
+          if [[ -z "$pr" ]]; then
+            echo "no open Dependabot pull request from $BRANCH into develop"
+            exit 0
+          fi
+          IFS=$'\t' read -r NUMBER BASE_SHA TITLE <<<"$pr"
+
           files="$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files" --jq '.[].filename')"
           printf 'changed:\n%s\n' "$files" >&2
 
