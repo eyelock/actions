@@ -292,8 +292,32 @@ tree_changed() { # <repo-relative dir>: the change touches it
   [[ -n "$(git ls-files --others --exclude-standard -- "$1" 2>/dev/null)" ]]
 }
 
-stage_remote() { # <manifest dir> <keys file: key|ref lines>
-  local mdir="$1" keys="$2" allkeys="$3" prev compose sel all kind name source key ref org repo rest sha12 dest src
+# solo_preview <manifest dir> <source key> <entries file>: preview of the harness with only
+# the one remote include of that source, printed as its directory. ynd names no commit for an
+# artifact, so when two includes deliver one name the combined preview cannot say whose files
+# are whose; the include's declared source can, so each is assembled on its own.
+solo_preview() {
+  local mdir="$1" key="$2" entries="$3" dir entry id
+  entry="$(jq -c --arg k "$key" 'select(.key == $k) | .entry' "$entries" | head -n1)"
+  # keyed by the manifest and the whole include entry (ref and pick, not the source alone), so
+  # a preview is only ever reused for the very include it was built from
+  id="$(printf '%s\n%s' "$mdir" "$entry" | cksum | tr -c '0-9' '_')"
+  dir="$WORK/solo-$(printf '%s' "$key" | tr -c 'A-Za-z0-9' '_')-$id"
+  if [[ ! -d "$dir/out" ]]; then
+    mkdir -p "$dir/h/.agents/harness"
+    printf '%s\n' "$entry" |
+      jq -s --slurpfile m "$mdir/.agents/harness/plugin.json" \
+        '{name: ($m[0].name // "solo"), version: ($m[0].version // "0.0.0"), includes: .}' >"$dir/h/.agents/harness/plugin.json"
+    ynd preview "$dir/h" -v claude -o "$dir/out" >/dev/null 2>"$WORK/ynd.err" || {
+      cat "$WORK/ynd.err" >&2
+      return 1
+    }
+  fi
+  echo "$dir/out"
+}
+
+stage_remote() { # <manifest dir> <keys file: key|ref lines> <all keys file> <entries file>
+  local mdir="$1" keys="$2" allkeys="$3" entries="$4" prev compose sel all kind name source key ref org repo rest sha12 dest src solo base_prev
   compose="$WORK/compose.json"
   prev="$WORK/preview-$NREMOTE_SELECTED"
   command -v ynd >/dev/null 2>&1 || die "ynd is needed to assemble the included skills (it ships with ynh)"
@@ -319,15 +343,19 @@ stage_remote() { # <manifest dir> <keys file: key|ref lines>
     fail "rule 3: $mdir: include $key is added or re-pinned, but ynd compose attributes no skill, agent, rule or command to it, so nothing of it can be scanned; if it brings none, list it in $POLICY_FILE under \"artifactless_includes\" (sources ynd names: $(jq -r '[.artifacts[]?[]?.source] | unique | join(", ")' "$compose"))"
   done < <(cut -d'|' -f1 "$keys")
 
-  # What is scanned is what the preview delivers under a name, attributed to the one
-  # included source that names it. A local skill of the same name does not exempt it:
-  # ynd merges the two (the local file wins where both have one, and the included
-  # skill's other files still ship), so the delivered tree is staged and scanned whole.
+  # What is scanned is what the preview delivers under a name. With one included
+  # source naming it, a local skill of the same name does not exempt it: ynd merges
+  # the two (the local file wins where both have one, and the included skill's other
+  # files still ship), so the merged tree is staged and scanned whole. With two
+  # sources naming it (MULTI), each is staged from a solo preview holding only that
+  # include, so a local skill of the same name is not in what is staged and its files
+  # are not scanned here; they are in the pull request, which is reviewed as code.
   while IFS="$SEP" read -r kind name source; do
     [[ -n "$kind" ]] || continue
-    if [[ "$kind" == AMBIGUOUS ]]; then
-      fail "$mdir: $name is delivered by more than one included source; pick it from one include"
-      continue
+    solo=""
+    if [[ "$kind" == MULTI* ]]; then
+      kind="${kind#MULTI:}"
+      solo="$(solo_preview "$mdir" "$source" "$entries")" || { fail "$mdir: $name from $source could not be assembled on its own (ynd preview failed)"; continue; }
     fi
     key="$source"
     ref="$(awk -F'|' -v k="$key" '$1 == k { print $2; exit }' "$keys")"
@@ -335,12 +363,13 @@ stage_remote() { # <manifest dir> <keys file: key|ref lines>
     rest="${key#*/}"
     repo="${rest%%/*}"
     sha12="${ref:0:12}"
+    base_prev="${solo:-$prev}"
     if [[ "$kind" == skills ]]; then
-      src="$prev/.claude/skills/$name"
+      src="$base_prev/.claude/skills/$name"
       dest="$STAGE/$org/$repo/$sha12/$name"
       [[ -d "$src" ]] || { fail "$mdir: skill $name is not in the assembled preview"; continue; }
     else
-      src="$prev/.claude/$kind/$name.md"
+      src="$base_prev/.claude/$kind/$name.md"
       dest="$STAGE/$org/$repo/$sha12/_$kind/$name.md"
       [[ -f "$src" ]] || { fail "$mdir: $kind $name is not in the assembled preview"; continue; }
       echo "$org/$repo/$sha12/_$kind" >>"$STAGE_INCLUDES"
@@ -360,8 +389,8 @@ stage_remote() { # <manifest dir> <keys file: key|ref lines>
     | ($g | map(.source) | unique | map(select(. as $s | $all | index($s) != null))) as $remote
     | if ($remote | length) == 0 then empty
       elif ($remote | length) > 1 then
-        (if ($remote | map(select(. as $s | $sel | index($s) != null)) | length) > 0
-         then ["AMBIGUOUS", $g[0].name, ""] | join("\u001f") else empty end)
+        $remote[] | select(. as $s | $sel | index($s) != null)
+        | ["MULTI:" + $g[0].kind, $g[0].name, .] | join("\u001f")
       else
         $remote[0] | select(. as $s | $sel | index($s) != null)
         | [$g[0].kind, $g[0].name, .] | join("\u001f")
@@ -428,6 +457,8 @@ while IFS= read -r manifest; do
   : >"$keys"
   allkeys="$WORK/allkeys-$SUMMARY_MANIFESTS"
   : >"$allkeys"
+  entries="$WORK/entries-$SUMMARY_MANIFESTS"
+  : >"$entries"
 
   while IFS="$SEP" read -r git ref path entry <&3; do
     NINCLUDES=$((NINCLUDES + 1))
@@ -436,7 +467,10 @@ while IFS= read -r manifest; do
     else
       changed=0
     fi
-    if ! is_local_git "$git"; then src_key "$git" "$path" >>"$allkeys"; fi
+    if ! is_local_git "$git"; then
+      src_key "$git" "$path" >>"$allkeys"
+      jq -nc --arg k "$(src_key "$git" "$path")" --argjson e "$entry" '{key: $k, entry: $e}' >>"$entries"
+    fi
     if is_local_git "$git"; then
       # In-repo: the pull request is the pin. Scan its skills from the tree.
       dir="$(cd "$mdir/$git" 2>/dev/null && pwd -P)" || { fail "$manifest: in-repo include $git does not resolve"; continue; }
@@ -515,7 +549,7 @@ while IFS= read -r manifest; do
   done 3< <(jq -r "$DELEGATES_JQ | .[] | [.git, (.ref // \"\"), (.path // \"\"), tojson] | join(\"\\u001f\")" "$manifest")
   if [[ -s "$keys" ]]; then
     NREMOTE_SELECTED=$((NREMOTE_SELECTED + 1))
-    stage_remote "$mdir" "$keys" "$allkeys"
+    stage_remote "$mdir" "$keys" "$allkeys" "$entries"
   fi
 done <"$MANIFESTS"
 
